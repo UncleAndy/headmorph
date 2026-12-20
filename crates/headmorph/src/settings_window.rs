@@ -2,14 +2,15 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Once;
 use std::sync::mpsc::Sender;
 use std::time::Duration;
 
 use gtk::prelude::*;
 use gtk::{
-    Adjustment, Box as GtkBox, Button, DropDown, Frame, GestureClick, Label, ListBox, Orientation,
-    PropertyExpression, Scale, ScrolledWindow, SearchEntry, Separator, StringList, StringObject,
-    Window,
+    Adjustment, Box as GtkBox, Button, CssProvider, DropDown, GestureClick, Label, ListBox,
+    Orientation, Overlay, PropertyExpression, Scale, ScrolledWindow, SearchEntry, Separator,
+    StringList, StringObject, Window,
 };
 use gtk4 as gtk;
 
@@ -28,6 +29,71 @@ pub enum SettingsEvent {
     SourceSelected(String),
     /// The user picked another target sound model.
     TargetSelected(String),
+}
+
+fn install_style() {
+    static ONCE: Once = Once::new();
+    ONCE.call_once(|| {
+        let Some(display) = gtk::gdk::Display::default() else {
+            return;
+        };
+        let provider = CssProvider::new();
+        provider.load_from_data(
+            ".legend-body {\
+                border: 1px solid alpha(currentColor, 0.18);\
+                border-top: none;\
+                border-radius: 0 0 6px 6px;\
+                padding: 8px 6px 6px 6px;\
+            }\
+            .legend-line {\
+                min-height: 1px;\
+                background-color: alpha(currentColor, 0.18);\
+            }\
+            .legend-title {\
+                font-weight: bold;\
+            }",
+        );
+        gtk::style_context_add_provider_for_display(
+            &display,
+            &provider,
+            gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+        );
+    });
+}
+
+/// A fieldset-like block: the title interrupts the top border line.
+fn legend_block(title: &str, child: &impl IsA<gtk::Widget>) -> Overlay {
+    let body = GtkBox::new(Orientation::Vertical, 0);
+    body.add_css_class("legend-body");
+    body.set_margin_top(9);
+    body.append(child);
+
+    let left_line = GtkBox::new(Orientation::Horizontal, 0);
+    left_line.add_css_class("legend-line");
+    left_line.set_size_request(14, 1);
+    left_line.set_valign(gtk::Align::Center);
+
+    let title_label = Label::new(Some(title));
+    title_label.add_css_class("legend-title");
+    title_label.set_valign(gtk::Align::Center);
+
+    let right_line = GtkBox::new(Orientation::Horizontal, 0);
+    right_line.add_css_class("legend-line");
+    right_line.set_hexpand(true);
+    right_line.set_valign(gtk::Align::Center);
+
+    let header = GtkBox::new(Orientation::Horizontal, 8);
+    header.set_hexpand(true);
+    header.set_halign(gtk::Align::Fill);
+    header.set_valign(gtk::Align::Start);
+    header.append(&left_line);
+    header.append(&title_label);
+    header.append(&right_line);
+
+    let overlay = Overlay::new();
+    overlay.set_child(Some(&body));
+    overlay.add_overlay(&header);
+    overlay
 }
 
 #[derive(Clone, Copy)]
@@ -344,6 +410,7 @@ impl SettingsWindow {
             gtk::init()
                 .map_err(|error| AppError::new(format!("failed to initialize GTK: {error}")))?;
         }
+        install_style();
         let window = Window::builder()
             .title("HeadMorph — настройки")
             .default_width(560)
@@ -389,15 +456,17 @@ impl SettingsWindow {
         root.append(&Separator::new(Orientation::Horizontal));
 
         let source = ModelPicker::new("Поиск модели наушников…", sender.clone(), ModelKind::Source);
-        let source_frame = Frame::new(Some("Наушники (модель, которая у вас)"));
-        source_frame.set_child(Some(&source.widget()));
-        root.append(&source_frame);
+        root.append(&legend_block(
+            "Наушники (модель, которая у вас)",
+            &source.widget(),
+        ));
 
         let volume_sender = sender.clone();
         let target = ModelPicker::new("Поиск целевой модели…", sender, ModelKind::Target);
-        let target_frame = Frame::new(Some("Целевой звук (к чему приводим)"));
-        target_frame.set_child(Some(&target.widget()));
-        root.append(&target_frame);
+        root.append(&legend_block(
+            "Целевой звук (к чему приводим)",
+            &target.widget(),
+        ));
 
         let scroller = ScrolledWindow::new();
         scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);

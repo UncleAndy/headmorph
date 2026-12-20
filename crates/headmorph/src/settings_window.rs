@@ -6,8 +6,9 @@ use std::sync::mpsc::Sender;
 
 use gtk::prelude::*;
 use gtk::{
-    Adjustment, Box as GtkBox, DropDown, Label, Orientation, PropertyExpression, Scale,
-    SearchEntry, Separator, StringList, StringObject, Window,
+    Adjustment, Box as GtkBox, DropDown, GestureClick, Label, ListBox, Orientation,
+    PropertyExpression, Scale, ScrolledWindow, SearchEntry, Separator, StringList, StringObject,
+    Window,
 };
 use gtk4 as gtk;
 
@@ -69,27 +70,37 @@ fn set_dropdown_strings(dropdown: &DropDown, items: &[String], selected: Option<
 
 #[derive(Clone)]
 struct ModelPicker {
+    container: GtkBox,
     search: SearchEntry,
-    dropdown: DropDown,
+    list: ListBox,
     all: Rc<RefCell<Vec<String>>>,
     filtered: Rc<RefCell<Vec<String>>>,
     current: Rc<RefCell<String>>,
-    updating: Rc<Cell<bool>>,
 }
 
 impl ModelPicker {
     fn new(placeholder: &str, sender: Sender<SettingsEvent>, kind: ModelKind) -> Self {
         let search = SearchEntry::new();
         search.set_placeholder_text(Some(placeholder));
-        let dropdown = make_dropdown();
-        dropdown.set_hexpand(true);
+        let list = ListBox::new();
+        list.set_selection_mode(gtk::SelectionMode::None);
+        let scroll = ScrolledWindow::builder()
+            .min_content_height(140)
+            .max_content_height(180)
+            .hexpand(true)
+            .child(&list)
+            .build();
+        scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        let container = GtkBox::new(Orientation::Vertical, 4);
+        container.append(&search);
+        container.append(&scroll);
         let picker = Self {
+            container,
             search,
-            dropdown,
+            list,
             all: Rc::new(RefCell::new(Vec::new())),
             filtered: Rc::new(RefCell::new(Vec::new())),
             current: Rc::new(RefCell::new(String::new())),
-            updating: Rc::new(Cell::new(false)),
         };
 
         let search_picker = picker.clone();
@@ -97,27 +108,33 @@ impl ModelPicker {
             search_picker.rebuild();
         });
 
-        let dropdown_picker = picker.clone();
-        picker.dropdown.connect_selected_notify(move |dropdown| {
-            if dropdown_picker.updating.get() {
-                return;
-            }
-            let index = dropdown.selected() as usize;
-            let Some(name) = dropdown_picker.filtered.borrow().get(index).cloned() else {
+        // A row gesture is used instead of selection/activation semantics so
+        // that every click on a row applies that model, even when the row was
+        // already highlighted or selected before.
+        let click_picker = picker.clone();
+        let click = GestureClick::new();
+        click.set_button(1);
+        click.set_propagation_phase(gtk::PropagationPhase::Capture);
+        click.connect_pressed(move |_gesture, _n_press, _x, y| {
+            let Some(row) = click_picker.list.row_at_y(y as i32) else {
                 return;
             };
-            if *dropdown_picker.current.borrow() == name {
+            let index = row.index() as usize;
+            let Some(name) = click_picker.filtered.borrow().get(index).cloned() else {
                 return;
-            }
-            *dropdown_picker.current.borrow_mut() = name.clone();
+            };
             let event = match kind {
                 ModelKind::Source => SettingsEvent::SourceSelected(name),
                 ModelKind::Target => SettingsEvent::TargetSelected(name),
             };
             let _ = sender.send(event);
         });
-
+        picker.list.add_controller(click);
         picker
+    }
+
+    fn widget(&self) -> GtkBox {
+        self.container.clone()
     }
 
     fn rebuild(&self) {
@@ -129,11 +146,25 @@ impl ModelPicker {
             .filter(|name| query.is_empty() || name.to_lowercase().contains(&query))
             .cloned()
             .collect();
-        let selected = selected_position(&items, &self.current.borrow());
-        self.updating.set(true);
-        set_dropdown_strings(&self.dropdown, &items, selected);
-        self.updating.set(false);
         *self.filtered.borrow_mut() = items;
+        while let Some(child) = self.list.first_child() {
+            self.list.remove(&child);
+        }
+        let current = self.current.borrow().clone();
+        for name in self.filtered.borrow().iter() {
+            let text = if *name == current {
+                format!("✓ {name}")
+            } else {
+                name.clone()
+            };
+            let label = Label::new(Some(&text));
+            label.set_xalign(0.0);
+            label.set_margin_top(4);
+            label.set_margin_bottom(4);
+            let row = gtk::ListBoxRow::new();
+            row.set_child(Some(&label));
+            self.list.append(&row);
+        }
     }
 
     fn set_models(&self, names: &[String], current: &str) {
@@ -143,13 +174,6 @@ impl ModelPicker {
         *self.all.borrow_mut() = names.to_vec();
         *self.current.borrow_mut() = current.to_string();
         self.rebuild();
-    }
-
-    fn widget(&self) -> GtkBox {
-        let container = GtkBox::new(Orientation::Vertical, 4);
-        container.append(&self.search);
-        container.append(&self.dropdown);
-        container
     }
 }
 
@@ -235,8 +259,8 @@ impl SettingsWindow {
         }
         let window = Window::builder()
             .title("HeadMorph — настройки")
-            .default_width(520)
-            .default_height(600)
+            .default_width(560)
+            .default_height(720)
             .build();
         window.connect_close_request(|window| {
             window.hide();

@@ -5,9 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::{
-    CorrectionCurve, FIR_TAPS, FilterKind, FirFilter, GRID_STEP_OCTAVES, Licensing, Measurement,
-    Profile, ProfileError, Provenance, SAMPLE_RATE_HZ, SMOOTHING_OCTAVES, correction_curve,
-    smooth_fractional_octave,
+    CorrectionCurve, FIR_TAPS, FilterKind, FirFilter, Licensing, Measurement, Profile,
+    ProfileError, Provenance, SAMPLE_RATE_HZ, correction_curve,
 };
 
 /// Maximum allowed smoothed magnitude response error, in dB.
@@ -230,19 +229,24 @@ pub struct BuiltProfile {
     pub max_gain_db: f64,
 }
 
-/// Computes the worst smoothed magnitude response error over the verification band.
-pub fn max_smoothed_response_error_db(coefficients: &[f64], curve: &CorrectionCurve) -> f64 {
+/// Computes the worst magnitude response error against the smoothed target curve.
+///
+/// `CorrectionCurve::gain_db` is already a 1/3-octave-smoothed target; the
+/// FIR's actual magnitude response is compared to it directly. Smoothing the
+/// response a second time made narrow physical peaks (for example an 8 kHz
+/// measurement resonance or a +/-12 dB clamp plateau) fail the tolerance even
+/// when the filter matched the curve within a fraction of a dB.
+pub fn max_response_error_db(coefficients: &[f64], curve: &CorrectionCurve) -> f64 {
     let response = dsp_core::magnitude_response_db(
         coefficients,
         f64::from(SAMPLE_RATE_HZ),
         &curve.frequencies_hz,
     );
-    let smoothed = smooth_fractional_octave(&response, GRID_STEP_OCTAVES, SMOOTHING_OCTAVES);
     let mut max_error = 0.0_f64;
     for (&frequency_hz, (&measured_db, &target_db)) in curve
         .frequencies_hz
         .iter()
-        .zip(smoothed.iter().zip(curve.gain_db.iter()))
+        .zip(response.iter().zip(curve.gain_db.iter()))
     {
         if (RESPONSE_VERIFY_MIN_HZ..=RESPONSE_VERIFY_MAX_HZ).contains(&frequency_hz) {
             max_error = max_error.max((measured_db - target_db).abs());
@@ -268,7 +272,7 @@ pub fn build_profile(
         FIR_TAPS,
     )
     .map_err(|error| LibraryError::Synthesis(error.to_string()))?;
-    let response_error_db = max_smoothed_response_error_db(&coefficients, &curve);
+    let response_error_db = max_response_error_db(&coefficients, &curve);
     if response_error_db > RESPONSE_TOLERANCE_DB {
         return Err(LibraryError::Tolerance {
             error_db: response_error_db,
@@ -377,5 +381,38 @@ mod tests {
         assert_eq!(built.profile.filter.taps, FIR_TAPS);
         assert!(built.response_error_db < RESPONSE_TOLERANCE_DB);
         assert!(built.profile.filter.preamp_db <= 0.0);
+    }
+
+    #[test]
+    fn narrow_clipped_peak_builds_within_tolerance() {
+        let mut source_text = String::from("frequency,raw\n");
+        let mut target_text = String::from("frequency,raw\n");
+        let mut frequency_hz = 20.0_f64;
+        while frequency_hz <= 20_000.0 {
+            let octaves = (frequency_hz / 8_000.0).log2();
+            let peak_db = 20.0 * (-0.5 * (octaves / 0.25).powi(2)).exp();
+            source_text.push_str(&format!("{frequency_hz:.6},0\n"));
+            target_text.push_str(&format!("{frequency_hz:.6},{peak_db:.6}\n"));
+            frequency_hz *= 2.0_f64.powf(1.0 / 48.0);
+        }
+        let source = Measurement::parse_csv(&source_text).expect("source must parse");
+        let target = Measurement::parse_csv(&target_text).expect("target must parse");
+        let built = build_profile(
+            "Flat",
+            "Peak",
+            &source,
+            &target,
+            Provenance {
+                source: "test".to_string(),
+                rig: "test".to_string(),
+                date: "test".to_string(),
+            },
+            Licensing {
+                code: "MIT".to_string(),
+                data_note: "test only".to_string(),
+            },
+        )
+        .expect("narrow clipped peak must build");
+        assert!(built.response_error_db < RESPONSE_TOLERANCE_DB);
     }
 }

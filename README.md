@@ -62,7 +62,7 @@ nix develop --command cargo run -p profile-gen -- build \
   --out tmp/profiles/denon-ah-d7200-to-dt770-pro.toml
 ```
 
-`build` refuses to write a profile whose smoothed magnitude response misses the target by more than 1.0 dB between 100 Hz and 10 kHz. The generated profile stays under `tmp/` (git-ignored) until the measurement licensing terms are confirmed.
+`build` refuses to write a profile whose magnitude response misses the already 1/3-octave-smoothed target by more than 1.0 dB between 100 Hz and 10 kHz (the response is not smoothed a second time, which would create false failures on narrow 8-10 kHz peaks). The generated profile stays under `tmp/` (git-ignored) until the measurement licensing terms are confirmed.
 
 Apply a profile to a WAV file at the profile sample rate (48 kHz):
 

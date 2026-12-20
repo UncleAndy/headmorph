@@ -9,9 +9,8 @@ use std::process::ExitCode;
 
 use hound::{SampleFormat, WavReader, WavSpec, WavWriter};
 use profile::{
-    CorrectionCurve, FIR_TAPS, FilterKind, FirFilter, GRID_STEP_OCTAVES, Licensing, Measurement,
-    Profile, Provenance, SAMPLE_RATE_HZ, SMOOTHING_OCTAVES, correction_curve,
-    smooth_fractional_octave,
+    CorrectionCurve, FIR_TAPS, FilterKind, FirFilter, Licensing, Measurement, Profile, Provenance,
+    SAMPLE_RATE_HZ, correction_curve,
 };
 
 const TOLERANCE_DB: f64 = 1.0;
@@ -76,7 +75,7 @@ fn run(args: &[String]) -> CliResult<()> {
 
 fn print_help() {
     println!(
-        "profile-gen {version}\n\nUsage:\n  profile-gen build --source-csv <CSV> --target-csv <CSV> --out <TOML> [options]\n  profile-gen apply --profile <TOML> --input <WAV> --output <WAV>\n  profile-gen --help | --version\n\nBuild options:\n  --id <ID>                 profile id (default: <source>-to-<target>)\n  --source-model <NAME>     model being corrected (default: source CSV file stem)\n  --target-model <NAME>     target model (default: target CSV file stem)\n  --provenance-source <TEXT>\n  --provenance-rig <TEXT>\n  --provenance-date <TEXT>\n\nThe filter is 2048 taps at 48 kHz, minimum-phase FIR, preamp = -(max gain + 1 dB).\nGeneration fails if the smoothed magnitude response misses the target by more\nthan 1.0 dB between 100 Hz and 10 kHz.",
+        "profile-gen {version}\n\nUsage:\n  profile-gen build --source-csv <CSV> --target-csv <CSV> --out <TOML> [options]\n  profile-gen apply --profile <TOML> --input <WAV> --output <WAV>\n  profile-gen --help | --version\n\nBuild options:\n  --id <ID>                 profile id (default: <source>-to-<target>)\n  --source-model <NAME>     model being corrected (default: source CSV file stem)\n  --target-model <NAME>     target model (default: target CSV file stem)\n  --provenance-source <TEXT>\n  --provenance-rig <TEXT>\n  --provenance-date <TEXT>\n\nThe filter is 2048 taps at 48 kHz, minimum-phase FIR, preamp = -(max gain + 1 dB).\nGeneration fails if the filter magnitude response misses the already smoothed\ntarget by more than 1.0 dB between 100 Hz and 10 kHz.",
         version = env!("CARGO_PKG_VERSION")
     );
 }
@@ -209,7 +208,7 @@ fn build(args: &[String]) -> CliResult<()> {
         FIR_TAPS,
     )
     .map_err(|error| CliError::new(format!("FIR synthesis failed: {error}")))?;
-    let response_error_db = max_smoothed_response_error_db(&coefficients, &curve);
+    let response_error_db = max_response_error_db(&coefficients, &curve);
     if response_error_db > TOLERANCE_DB {
         return Err(CliError::new(format!(
             "filter misses target by {response_error_db:.3} dB; tolerance is ±{TOLERANCE_DB:.1} dB between {VERIFY_MIN_HZ:.0} Hz and {VERIFY_MAX_HZ:.0} Hz"
@@ -281,7 +280,7 @@ fn build(args: &[String]) -> CliResult<()> {
         profile.filter.preamp_db
     );
     println!(
-        "max smoothed response error: {response_error_db:.3} dB (tolerance +-{TOLERANCE_DB:.1} dB, {VERIFY_MIN_HZ:.0}-{VERIFY_MAX_HZ:.0} Hz)"
+        "max response error: {response_error_db:.3} dB (tolerance +-{TOLERANCE_DB:.1} dB, {VERIFY_MIN_HZ:.0}-{VERIFY_MAX_HZ:.0} Hz)"
     );
     Ok(())
 }
@@ -430,18 +429,17 @@ fn read_samples<R: Read + Seek>(reader: &mut WavReader<R>, spec: &WavSpec) -> Cl
     }
 }
 
-fn max_smoothed_response_error_db(coefficients: &[f64], curve: &CorrectionCurve) -> f64 {
+fn max_response_error_db(coefficients: &[f64], curve: &CorrectionCurve) -> f64 {
     let response = dsp_core::magnitude_response_db(
         coefficients,
         f64::from(SAMPLE_RATE_HZ),
         &curve.frequencies_hz,
     );
-    let smoothed = smooth_fractional_octave(&response, GRID_STEP_OCTAVES, SMOOTHING_OCTAVES);
     let mut max_error = 0.0_f64;
     for (&frequency_hz, (&measured_db, &target_db)) in curve
         .frequencies_hz
         .iter()
-        .zip(smoothed.iter().zip(curve.gain_db.iter()))
+        .zip(response.iter().zip(curve.gain_db.iter()))
     {
         if (VERIFY_MIN_HZ..=VERIFY_MAX_HZ).contains(&frequency_hz) {
             max_error = max_error.max((measured_db - target_db).abs());
@@ -516,7 +514,7 @@ mod tests {
             FIR_TAPS,
         )
         .expect("design must succeed");
-        let error_db = max_smoothed_response_error_db(&coefficients, &curve);
+        let error_db = max_response_error_db(&coefficients, &curve);
         assert!(error_db < 0.01, "flat target error {error_db} dB");
     }
 
@@ -543,7 +541,7 @@ mod tests {
             FIR_TAPS,
         )
         .expect("design must succeed");
-        let error_db = max_smoothed_response_error_db(&coefficients, &curve);
+        let error_db = max_response_error_db(&coefficients, &curve);
         assert!(
             error_db <= TOLERANCE_DB,
             "shelf error {error_db} dB exceeds {TOLERANCE_DB} dB"

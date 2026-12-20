@@ -107,6 +107,63 @@ impl SharedState {
     }
 }
 
+/// Feeds one capture callback block (interleaved stereo f32) into the pipeline ring.
+///
+/// Samples that do not fit into a full ring are dropped and counted; the capture
+/// path never blocks or allocates. Called by the cpal input callback and by the
+/// no-hardware pipeline tests.
+fn capture_block(ring: &SampleRing, shared: &SharedState, data: &[f32]) {
+    let channels = usize::from(CHANNELS);
+    let pushed = ring.push(data);
+    let dropped = data.len() - pushed;
+    if dropped > 0 {
+        shared
+            .stats
+            .dropped_samples
+            .fetch_add(dropped as u64, Ordering::Relaxed);
+    }
+    shared
+        .stats
+        .input_frames
+        .fetch_add((data.len() / channels) as u64, Ordering::Relaxed);
+    shared.stats.input_callbacks.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Fills one playback callback block from the pipeline ring and runs the FIR processor.
+///
+/// A short ring yields silence for the missing samples (counted as underrun);
+/// a processor error silences the whole block and records the first failure.
+/// Called by the cpal output callback and by the no-hardware pipeline tests.
+fn playback_block(
+    ring: &SampleRing,
+    processor: &mut StereoProcessor,
+    shared: &SharedState,
+    data: &mut [f32],
+) {
+    let channels = usize::from(CHANNELS);
+    let filled = ring.pop(data);
+    if filled < data.len() {
+        data[filled..].fill(0.0);
+        shared.stats.underruns.fetch_add(1, Ordering::Relaxed);
+        shared
+            .stats
+            .underrun_samples
+            .fetch_add((data.len() - filled) as u64, Ordering::Relaxed);
+    }
+    if let Err(error) = processor.process_in_place(data) {
+        shared.fail(format!("processor error: {error}"));
+        data.fill(0.0);
+    }
+    shared
+        .stats
+        .output_frames
+        .fetch_add((data.len() / channels) as u64, Ordering::Relaxed);
+    shared
+        .stats
+        .output_callbacks
+        .fetch_add(1, Ordering::Relaxed);
+}
+
 /// Active audio pipeline: virtual nodes, cpal capture/playback streams and the FIR processor.
 pub struct Engine {
     nodes: VirtualNodes,
@@ -184,8 +241,6 @@ impl Engine {
         let ring = Arc::new(SampleRing::new(RING_CAPACITY_SAMPLES)?);
         let shared = Arc::new(SharedState::new());
         let shutting_down = Arc::new(AtomicBool::new(false));
-        let channels = usize::from(CHANNELS);
-
         let input_ring = ring.clone();
         let input_shared_data = shared.clone();
         let input_shared_error = shared.clone();
@@ -195,22 +250,7 @@ impl Engine {
             .build_input_stream::<f32, _, _>(
                 input_config,
                 move |data: &[f32], _info| {
-                    let pushed = input_ring.push(data);
-                    let dropped = data.len() - pushed;
-                    if dropped > 0 {
-                        input_shared_data
-                            .stats
-                            .dropped_samples
-                            .fetch_add(dropped as u64, Ordering::Relaxed);
-                    }
-                    input_shared_data
-                        .stats
-                        .input_frames
-                        .fetch_add((data.len() / channels) as u64, Ordering::Relaxed);
-                    input_shared_data
-                        .stats
-                        .input_callbacks
-                        .fetch_add(1, Ordering::Relaxed);
+                    capture_block(&input_ring, &input_shared_data, data);
                 },
                 move |error| {
                     if input_shutdown.load(Ordering::Relaxed) {
@@ -233,37 +273,13 @@ impl Engine {
         let output_shared_data = shared.clone();
         let output_shared_error = shared.clone();
         let output_shutdown = shutting_down.clone();
-        let output_channels = channels;
         let mut processor = processor;
         let output_stream = output_entry
             .device
             .build_output_stream::<f32, _, _>(
                 output_config,
                 move |data: &mut [f32], _info| {
-                    let filled = output_ring.pop(data);
-                    if filled < data.len() {
-                        data[filled..].fill(0.0);
-                        output_shared_data
-                            .stats
-                            .underruns
-                            .fetch_add(1, Ordering::Relaxed);
-                        output_shared_data
-                            .stats
-                            .underrun_samples
-                            .fetch_add((data.len() - filled) as u64, Ordering::Relaxed);
-                    }
-                    if let Err(error) = processor.process_in_place(data) {
-                        output_shared_data.fail(format!("processor error: {error}"));
-                        data.fill(0.0);
-                    }
-                    output_shared_data
-                        .stats
-                        .output_frames
-                        .fetch_add((data.len() / output_channels) as u64, Ordering::Relaxed);
-                    output_shared_data
-                        .stats
-                        .output_callbacks
-                        .fetch_add(1, Ordering::Relaxed);
+                    playback_block(&output_ring, &mut processor, &output_shared_data, data);
                 },
                 move |error| {
                     if output_shutdown.load(Ordering::Relaxed) {
@@ -399,6 +415,41 @@ impl Engine {
 mod tests {
     use super::*;
 
+    const TEST_FIR: [f64; 6] = [0.5, 0.25, -0.125, 0.0625, 0.03125, -0.015625];
+    const TEST_PREAMP_DB: f64 = -1.0;
+    const TEST_RING_CAPACITY: usize = 32_768;
+
+    fn test_signal(frames: usize) -> Vec<f32> {
+        let mut input = Vec::with_capacity(frames * 2);
+        for frame in 0..frames {
+            let t = frame as f32 / SAMPLE_RATE_HZ as f32;
+            let left = 0.4 * (std::f32::consts::TAU * 440.0 * t).sin()
+                + 0.1 * (std::f32::consts::TAU * 2_000.0 * t).sin();
+            let right = 0.35 * (std::f32::consts::TAU * 660.0 * t).cos();
+            input.push(left);
+            input.push(right);
+        }
+        input
+    }
+
+    fn expected_channel(input: &[f32], channel: usize) -> Vec<f32> {
+        let samples: Vec<f64> = input
+            .iter()
+            .skip(channel)
+            .step_by(2)
+            .map(|&sample| f64::from(sample))
+            .collect();
+        let gain = 10.0_f64.powf(TEST_PREAMP_DB / 20.0);
+        dsp_core::convolve(&samples, &TEST_FIR)
+            .into_iter()
+            .map(|value| (value * gain) as f32)
+            .collect()
+    }
+
+    fn test_processor() -> StereoProcessor {
+        StereoProcessor::new(&TEST_FIR, TEST_PREAMP_DB).expect("processor must build")
+    }
+
     #[test]
     fn failure_state_keeps_the_first_message() {
         let shared = SharedState::new();
@@ -408,5 +459,133 @@ mod tests {
         assert_eq!(shared.failure().as_deref(), Some("output disappeared"));
         let stats = shared.stats();
         assert_eq!(stats, EngineStats::default());
+    }
+
+    #[test]
+    fn test_source_to_test_sink_passes_corrected_audio() {
+        // No hardware: test buffers stand in for the cpal capture and playback callbacks.
+        let frames = 3_840;
+        let source_frames = 480;
+        let sink_frames = 256;
+        let input = test_signal(frames);
+        let ring = SampleRing::new(TEST_RING_CAPACITY).expect("ring must build");
+        let shared = SharedState::new();
+        let mut processor = test_processor();
+        let latency = processor.latency_samples();
+
+        for block in input.chunks(source_frames * 2) {
+            capture_block(&ring, &shared, block);
+        }
+
+        let mut output = Vec::with_capacity(input.len());
+        let mut buffer = vec![0.0_f32; sink_frames * 2];
+        while output.len() < input.len() {
+            playback_block(&ring, &mut processor, &shared, &mut buffer);
+            output.extend_from_slice(&buffer);
+        }
+        output.truncate(input.len());
+
+        let expected_left = expected_channel(&input, 0);
+        let expected_right = expected_channel(&input, 1);
+        for frame in 0..(frames - latency) {
+            let left = output[(latency + frame) * 2];
+            let right = output[(latency + frame) * 2 + 1];
+            assert!(
+                (left - expected_left[frame]).abs() < 1.0e-4,
+                "left frame {frame}: {left} vs {}",
+                expected_left[frame]
+            );
+            assert!(
+                (right - expected_right[frame]).abs() < 1.0e-4,
+                "right frame {frame}: {right} vs {}",
+                expected_right[frame]
+            );
+        }
+
+        let stats = shared.stats();
+        assert!(shared.failure().is_none());
+        assert_eq!(stats.input_callbacks, (frames / source_frames) as u64);
+        assert_eq!(stats.input_frames, frames as u64);
+        assert_eq!(stats.output_callbacks, (frames / sink_frames) as u64);
+        assert_eq!(stats.output_frames, frames as u64);
+        assert_eq!(stats.dropped_samples, 0);
+        assert_eq!(stats.underruns, 0);
+    }
+
+    #[test]
+    fn playback_before_capture_emits_silence_and_counts_underrun() {
+        let ring = SampleRing::new(TEST_RING_CAPACITY).expect("ring must build");
+        let shared = SharedState::new();
+        let mut processor = test_processor();
+        let mut buffer = [1.0_f32; 256];
+        playback_block(&ring, &mut processor, &shared, &mut buffer);
+        assert!(buffer.iter().all(|&sample| sample == 0.0));
+        let stats = shared.stats();
+        assert_eq!(stats.underruns, 1);
+        assert_eq!(stats.underrun_samples, 256);
+        assert_eq!(stats.output_frames, 128);
+
+        // Once the source produces data, corrected audio appears after the fixed latency.
+        let latency = processor.latency_samples();
+        let input = test_signal(600);
+        capture_block(&ring, &shared, &input);
+        let mut output = vec![0.0_f32; 512 * 2];
+        playback_block(&ring, &mut processor, &shared, &mut output);
+        // Fixed convolver latency is 256 samples per channel (frames), counted
+        // from the start of the stream, including the silent underrun block.
+        let remaining_latency = latency;
+        let expected_left = expected_channel(&input, 0);
+        let expected_right = expected_channel(&input, 1);
+        for frame in 0..(512 - remaining_latency) {
+            let left = output[(remaining_latency + frame) * 2];
+            let right = output[(remaining_latency + frame) * 2 + 1];
+            assert!(
+                (left - expected_left[frame]).abs() < 1.0e-4,
+                "left frame {frame}: {left} vs {}",
+                expected_left[frame]
+            );
+            assert!(
+                (right - expected_right[frame]).abs() < 1.0e-4,
+                "right frame {frame}: {right} vs {}",
+                expected_right[frame]
+            );
+        }
+        let stats = shared.stats();
+        assert_eq!(stats.underruns, 1);
+        assert_eq!(stats.underrun_samples, 256);
+    }
+
+    #[test]
+    fn full_ring_drops_capture_samples_and_counts_them() {
+        let ring = SampleRing::new(16).expect("ring must build");
+        let shared = SharedState::new();
+        let data = [0.5_f32; 40];
+        capture_block(&ring, &shared, &data);
+        let stats = shared.stats();
+        assert_eq!(stats.input_callbacks, 1);
+        assert_eq!(stats.input_frames, 20);
+        assert_eq!(stats.dropped_samples, 24);
+
+        let mut processor = test_processor();
+        let mut buffer = vec![0.0_f32; 40];
+        playback_block(&ring, &mut processor, &shared, &mut buffer);
+        let stats = shared.stats();
+        assert_eq!(stats.output_callbacks, 1);
+        assert_eq!(stats.underruns, 1);
+        assert_eq!(stats.underrun_samples, 24);
+    }
+
+    #[test]
+    fn playback_processor_error_is_recorded_and_silences_the_block() {
+        let ring = SampleRing::new(TEST_RING_CAPACITY).expect("ring must build");
+        let shared = SharedState::new();
+        let mut processor = test_processor();
+        let mut buffer = [0.75_f32; 3];
+        playback_block(&ring, &mut processor, &shared, &mut buffer);
+        assert_eq!(buffer, [0.0_f32; 3]);
+        let failure = shared.failure().expect("failure must be recorded");
+        assert!(failure.contains("processor error"), "unexpected: {failure}");
+        shared.fail("later message".to_string());
+        assert_eq!(shared.failure().as_deref(), Some(failure.as_str()));
     }
 }

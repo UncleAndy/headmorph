@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use gtk::prelude::*;
 use gtk::{
-    Adjustment, Box as GtkBox, Button, DropDown, GestureClick, Label, ListBox, Orientation,
+    Adjustment, Box as GtkBox, Button, DropDown, Frame, GestureClick, Label, ListBox, Orientation,
     PropertyExpression, Scale, ScrolledWindow, SearchEntry, Separator, StringList, StringObject,
     Window,
 };
@@ -112,6 +112,10 @@ impl ModelPicker {
         header.append(&toggle);
 
         let container = GtkBox::new(Orientation::Vertical, 4);
+        container.set_margin_top(8);
+        container.set_margin_bottom(8);
+        container.set_margin_start(10);
+        container.set_margin_end(10);
         container.append(&header);
         container.append(&content);
         let picker = Self {
@@ -384,18 +388,16 @@ impl SettingsWindow {
 
         root.append(&Separator::new(Orientation::Horizontal));
 
-        let source_label = Label::new(Some("Наушники (модель, которая у вас)"));
-        source_label.set_xalign(0.0);
         let source = ModelPicker::new("Поиск модели наушников…", sender.clone(), ModelKind::Source);
-        root.append(&source_label);
-        root.append(&source.widget());
+        let source_frame = Frame::new(Some("Наушники (модель, которая у вас)"));
+        source_frame.set_child(Some(&source.widget()));
+        root.append(&source_frame);
 
-        let target_label = Label::new(Some("Целевой звук (к чему приводим)"));
-        target_label.set_xalign(0.0);
         let volume_sender = sender.clone();
         let target = ModelPicker::new("Поиск целевой модели…", sender, ModelKind::Target);
-        root.append(&target_label);
-        root.append(&target.widget());
+        let target_frame = Frame::new(Some("Целевой звук (к чему приводим)"));
+        target_frame.set_child(Some(&target.widget()));
+        root.append(&target_frame);
 
         let scroller = ScrolledWindow::new();
         scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);

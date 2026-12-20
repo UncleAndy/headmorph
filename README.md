@@ -2,7 +2,7 @@
 
 TruePhone corrects the tonal balance of headphones on Linux. System audio goes through a virtual PipeWire sink, passes through a minimum-phase FIR correction (Denon AH-D7200 corrected towards Beyerdynamic DT 770 Pro in the MVP), and is played to an explicitly selected physical output.
 
-Status: stages 0-2 of the development plan are implemented - workspace, build environment, profile data model, offline minimum-phase FIR generation and WAV preview, and a streaming FIR convolver with a fixed 256-sample latency and no allocations on the audio path. The PipeWire backend, application pipeline and tray application are stages 3-5 and are not implemented yet.
+Status: stages 0-3 of the development plan are implemented - workspace, build environment, profile data model, offline minimum-phase FIR generation and WAV preview, a streaming FIR convolver with a fixed 256-sample latency and no allocations on the audio path, and a PipeWire spike (virtual loopback pair, cpal enumeration, loopback self-test) verified in a sandbox. Physical-output playback and 48 kHz hardware behaviour still need confirmation on the target machine; the application pipeline and tray application (stages 4-5) are not implemented yet.
 
 ## Architecture (MVP)
 
@@ -30,7 +30,7 @@ cpal capture -> dsp-core FIR (2048 taps @ 48 kHz, min-phase) -> cpal playback
 | `crates/dsp-core` | FIR synthesis, magnitude response measurement, offline and streaming convolution |
 | `crates/profile` | measurement CSV parsing, correction curve, profile model and validation |
 | `tools/profile-gen` | offline CLI: two CSV curves -> profile; WAV -> processed WAV |
-| `crates/truephone-app` | application binary (PipeWire backend, pipeline, tray); placeholder until stage 4 |
+| `crates/truephone-app` | application binary (PipeWire backend, pipeline, tray); placeholder until stage 4, plus the `pw_spike` example (stage 3) |
 | `docs/architecture/architecture.md` | approved MVP architecture, version 1.0 |
 | `docs/development/plan.md` | stages 0-6 with deliverables and acceptance gates |
 | `docs/decisions.md` | locked project decisions journal |
@@ -69,6 +69,18 @@ nix develop --command cargo run -p profile-gen -- apply \
 ```
 
 The output is a 32-bit float WAV with the preamp applied.
+
+## PipeWire spike (stage 3)
+
+The `pw_spike` example creates the virtual loopback pair (`truephone-spike-sink` / `truephone-spike-source`) in its own PipeWire context and prints the devices seen through the cpal PipeWire host. Run it in a normal desktop PipeWire + WirePlumber session:
+
+```sh
+nix develop --command cargo run -p truephone-app --example pw_spike -- --list
+nix develop --command cargo run -p truephone-app --example pw_spike -- --self-test --seconds 3
+nix develop --command cargo run -p truephone-app --example pw_spike -- --output "<substring of physical output>" --seconds 5
+```
+
+`--self-test` plays a 440 Hz tone into the virtual sink and captures it from the paired source. `--output` plays the tone to an explicitly selected physical output; add `--fallback-native` to retry at the device default rate if 48 kHz is rejected. The nodes exist only while the process runs.
 
 ## Data sources and licensing
 

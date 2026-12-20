@@ -9,6 +9,5 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-
-[lints]
-workspace = true
+cpal.workspace = true
+pipewire.workspace = true

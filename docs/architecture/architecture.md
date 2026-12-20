@@ -68,3 +68,22 @@ crates/truephone-app/    # бинарник: PipeWire-бэкенд + трей
 2. Спайк PipeWire: подтвердить создание виртуального sink и маршрутизацию в физический выход выбранным механизмом.
 3. Каркас трей-приложения (`tray-icon`): конфиг, выбор выхода/профиля, старт/стоп, обработка ошибок.
 4. Проверка сценария целиком на системе Andy: Denon AH-D7200 в режиме «как DT 770 Pro», слуховое сравнение с DT 770.
+
+## Результаты спайка (этап 3)
+
+Проверено 2026-12-20 в песочнице на приватном демоне PipeWire 1.6.6 + WirePlumber 0.5.14 (без физической звуковой карты), пример `crates/truephone-app/examples/pw_spike.rs`:
+
+- Виртуальная пара создаётся загрузкой `libpipewire-module-loopback` в собственном контексте приложения (`MainLoopRc` + `ContextRc` + `connect_rc`), как в transono. В реестре видны узлы `truephone-spike-sink` (`Audio/Sink`) и `truephone-spike-source` (`Audio/Source`) с `node.virtual=true`, `node.autoconnect=false`, `node.dont-reconnect=true`, `target.delay-connect=true`, `node.passive=true`; `device.id` у обоих отсутствует.
+- `cpal::host_from_id(HostId::PipeWire)` (cpal 0.18.2) перечисляет узлы: собственный sink виден как output (в cpal он `Duplex`, т.е. поддерживает и input, и output), парный source — как input. `DeviceId` cpal в PipeWire-хосте — это `node.name`, по нему удобно сопоставлять устройство с узлом реестра.
+- Виртуальность по `device.id` определяется только через собственный реестр PipeWire: API cpal не отдаёт `device.id`. Кроме узлов из реестра cpal добавляет три синтетических устройства (`sink_default`, `input_default`, `output_default`), их нет в реестре — из списка физических выходов их надо исключать.
+- Самотест (`--self-test`): cpal output-поток играет тон 440 Гц в собственный виртуальный sink, cpal input-поток захватывает его с парного source на 48 кГц stereo F32. За 6 с: 283 callback / 289792 кадра, peak 0.2500, rms 0.1761 (тон 0.25 амплитуды → RMS ≈ 0.177). `pw-link -l` во время работы показывает только связи `pw_spike output → truephone-spike-sink` и `truephone-spike-source → pw_spike input`; связей с `Dummy-Driver`/железом нет.
+- После выхода процесса узлы исчезают из реестра (`pw-cli ls Node` показывает только драйверы): время жизни узлов = время жизни контекста процесса.
+- Собственный sink исключается из кандидатов физического выхода: выбор `--output "TruePhone Spike Sink"` завершается ошибкой «no physical output matches», а не попыткой играть в себя.
+- Для автоматического соединения cpal-потоков с target-узлом нужен работающий менеджер сессии (WirePlumber): без него потоки создаются, но `pw-link` не появляется. В песочнице WirePlumber запускался в том же `XDG_RUNTIME_DIR`.
+
+Не проверено в песочнице (нужна система Andy с физическим выходом):
+
+- Воспроизведение на реальный физический выход и поведение 48 кГц: команда
+  `nix develop --command cargo run -p truephone-app --example pw_spike -- --output "<подстрока имени выхода>" --seconds 5`
+  (при отказе 48 кГц — повторить с `--fallback-native`, спайк напечатает поддерживаемые конфиги и откроет поток на родной частоте).
+- Проверить `pw-cli ls Node` и `pw-link -l` во время работы на системе Andy: внутренние потоки loopback не должны подключаться к железу.

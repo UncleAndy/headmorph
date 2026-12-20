@@ -177,6 +177,7 @@ pub struct Engine {
     output_id: String,
     output_description: String,
     latency_samples: usize,
+    saved_output: Option<(String, f32)>,
 }
 
 impl Engine {
@@ -184,10 +185,10 @@ impl Engine {
     ///
     /// Virtual nodes live for the whole lifetime of the engine, so the sink stays
     /// available to the system between Stop and Start.
-    pub fn new() -> AppResult<Self> {
+    pub fn new(config: &AppConfig) -> AppResult<Self> {
         let nodes = VirtualNodes::create()?;
         let host = pipewire_host()?;
-        Ok(Self {
+        let mut engine = Self {
             nodes,
             _host: host,
             input_stream: None,
@@ -198,7 +199,75 @@ impl Engine {
             output_id: String::new(),
             output_description: String::new(),
             latency_samples: 0,
-        })
+            saved_output: None,
+        };
+        if let Err(error) = engine.remember_output_volume(config) {
+            eprintln!("warning: failed to remember output volume: {error}");
+        }
+        Ok(engine)
+    }
+
+    fn node_id(&self, name: &str) -> AppResult<Option<u32>> {
+        let nodes = self.nodes.collect_nodes()?;
+        Ok(nodes
+            .iter()
+            .find(|node| {
+                node.name == name && node.media_class == "Audio/Sink" && node.has_device_id
+            })
+            .map(|node| node.id))
+    }
+
+    fn virtual_sink_id(&self) -> AppResult<Option<u32>> {
+        let nodes = self.nodes.collect_nodes()?;
+        Ok(nodes
+            .iter()
+            .find(|node| node.name == SINK_NAME)
+            .map(|node| node.id))
+    }
+
+    fn wpctl(&self, args: &[String]) -> AppResult<String> {
+        crate::volume::run_wpctl_with_pump(args, || self.nodes.pump(Duration::from_millis(10)))
+    }
+
+    /// Remembers the current volume of the configured physical output and gives the
+    /// virtual sink the same level so switching system output keeps the listening level.
+    pub fn remember_output_volume(&mut self, config: &AppConfig) -> AppResult<()> {
+        if config.output.trim().is_empty() {
+            return Ok(());
+        }
+        let Some(node_id) = self.node_id(&config.output)? else {
+            return Ok(());
+        };
+        let output = self.wpctl(&["get-volume".to_string(), node_id.to_string()])?;
+        let volume: f32 = output
+            .split_whitespace()
+            .nth(1)
+            .and_then(|value| value.parse().ok())
+            .ok_or_else(|| AppError::new(format!("cannot parse wpctl volume: {output}")))?;
+        self.saved_output = Some((config.output.clone(), volume));
+        if let Some(sink_id) = self.virtual_sink_id()? {
+            let _ = self.wpctl(&[
+                "set-volume".to_string(),
+                sink_id.to_string(),
+                format!("{volume:.6}"),
+            ])?;
+        }
+        Ok(())
+    }
+
+    /// Restores the remembered volume to the physical output (idempotent).
+    pub fn restore_output_volume(&mut self) -> AppResult<()> {
+        let Some((output_name, volume)) = self.saved_output.take() else {
+            return Ok(());
+        };
+        if let Some(node_id) = self.node_id(&output_name)? {
+            self.wpctl(&[
+                "set-volume".to_string(),
+                node_id.to_string(),
+                format!("{volume:.6}"),
+            ])?;
+        }
+        Ok(())
     }
 
     /// Validates the profile and output, then starts capture/playback on the existing virtual nodes.
@@ -448,6 +517,14 @@ impl Engine {
             let _ = self
                 .state
                 .apply(StateEvent::StartFailed(reason.to_string()));
+        }
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        if let Err(error) = self.restore_output_volume() {
+            eprintln!("warning: failed to restore output volume: {error}");
         }
     }
 }

@@ -1,6 +1,8 @@
 //! Control of the physical output volume through WirePlumber's `wpctl`.
 
 use std::process::Command;
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use crate::error::{AppError, AppResult};
 
@@ -29,6 +31,45 @@ fn maximize_with(program: &str, node_id: u32) -> AppResult<()> {
         )));
     }
     Ok(())
+}
+
+/// Runs `wpctl` with arguments while pumping the caller's PipeWire main loop.
+///
+/// WirePlumber needs the application's PipeWire loop serviced while it handles
+/// control requests; blocking the main thread deadlocks the request.
+pub fn run_wpctl_with_pump<F: FnMut()>(args: &[String], mut pump: F) -> AppResult<String> {
+    let args = args.to_vec();
+    let (sender, receiver) = mpsc::channel();
+    let command_args = args.clone();
+    std::thread::spawn(move || {
+        let output = Command::new("wpctl").args(&command_args).output();
+        let _ = sender.send(output);
+    });
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        pump();
+        match receiver.try_recv() {
+            Ok(Ok(output)) => {
+                if output.status.success() {
+                    return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
+                }
+                return Err(AppError::new(format!(
+                    "wpctl {} failed: {}",
+                    args.join(" "),
+                    String::from_utf8_lossy(&output.stderr).trim()
+                )));
+            }
+            Ok(Err(error)) => return Err(AppError::new(format!("failed to run wpctl: {error}"))),
+            Err(mpsc::TryRecvError::Empty) => {
+                if Instant::now() >= deadline {
+                    return Err(AppError::new("wpctl timed out"));
+                }
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                return Err(AppError::new("wpctl worker stopped"));
+            }
+        }
+    }
 }
 
 #[cfg(test)]

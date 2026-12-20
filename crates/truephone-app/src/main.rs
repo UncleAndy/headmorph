@@ -281,7 +281,7 @@ fn command_run(config_path: &Path) -> AppResult<ExitCode> {
     let config = AppConfig::load_or_default(config_path)?;
     config.validate_for_run()?;
     let profile = resolve_profile(&config)?;
-    let mut engine = Engine::new()?;
+    let mut engine = Engine::new(&config)?;
     engine.start(&config, &profile)?;
     println!(
         "TruePhone running: capture from virtual source, output to \"{}\" ({})",
@@ -294,7 +294,14 @@ fn command_run(config_path: &Path) -> AppResult<ExitCode> {
     );
     let mut last_status = Instant::now();
     let mut last_output_check = Instant::now();
+    let terminate = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let _ = signal_hook::flag::register(signal_hook::consts::SIGINT, terminate.clone());
+    let _ = signal_hook::flag::register(signal_hook::consts::SIGTERM, terminate.clone());
     loop {
+        if terminate.load(std::sync::atomic::Ordering::Relaxed) {
+            engine.stop();
+            return Ok(ExitCode::SUCCESS);
+        }
         engine.pump(Duration::from_millis(50));
         if last_output_check.elapsed() >= Duration::from_millis(250) {
             last_output_check = Instant::now();

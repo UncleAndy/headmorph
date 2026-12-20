@@ -1,6 +1,8 @@
 //! Stage 5 tray GUI: Start/Stop, output/model selection, state icon and notifications.
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
@@ -29,7 +31,7 @@ struct TrayApp {
 /// Runs the tray application until the user chooses Quit.
 pub fn run_tray(config_path: PathBuf) -> AppResult<()> {
     let config = AppConfig::load_or_default(&config_path)?;
-    let engine = Engine::new()?;
+    let engine = Engine::new(&config)?;
     let tray = TrayIconBuilder::new()
         .with_tooltip(tooltip_for(engine.state()))
         .with_icon(state_icon(engine.state()))
@@ -48,7 +50,14 @@ pub fn run_tray(config_path: PathBuf) -> AppResult<()> {
     app.refresh()?;
 
     let receiver = MenuEvent::receiver();
+    let terminate = Arc::new(AtomicBool::new(false));
+    let _ = signal_hook::flag::register(signal_hook::consts::SIGINT, terminate.clone());
+    let _ = signal_hook::flag::register(signal_hook::consts::SIGTERM, terminate.clone());
     loop {
+        if terminate.load(Ordering::Relaxed) {
+            app.engine.restore_output_volume()?;
+            return Ok(());
+        }
         app.engine.pump(Duration::from_millis(20));
         while let Ok(event) = receiver.try_recv() {
             if app.handle_menu_event(event.id.0.as_str())? {
@@ -105,6 +114,7 @@ impl TrayApp {
 
     fn handle_menu_event(&mut self, id: &str) -> AppResult<bool> {
         if id == MENU_ID_QUIT {
+            self.engine.restore_output_volume()?;
             return Ok(true);
         }
         if id == MENU_ID_START_STOP {
@@ -117,8 +127,16 @@ impl TrayApp {
             return Ok(false);
         }
         if let Some(output) = id.strip_prefix("output:") {
-            self.config.output = output.to_string();
-            self.config_changed()?;
+            if self.config.output != output {
+                if let Err(error) = self.engine.restore_output_volume() {
+                    eprintln!("warning: failed to restore output volume: {error}");
+                }
+                self.config.output = output.to_string();
+                self.config_changed()?;
+                if let Err(error) = self.engine.remember_output_volume(&self.config) {
+                    eprintln!("warning: failed to remember output volume: {error}");
+                }
+            }
             return Ok(false);
         }
         if let Some(model) = id.strip_prefix("source:") {

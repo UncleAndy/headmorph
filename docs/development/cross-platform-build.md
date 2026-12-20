@@ -62,3 +62,19 @@ nix develop --command cargo build
 - На Windows/macOS нет встроенных виртуальных узлов: пользователь должен установить внешний виртуальный кабель (VB-Cable / BlackHole), выбрать его выход как системный выход, а его вход — входом по умолчанию для HeadMorph. Приложение захватывает default input и выводит на выбранный физический выход.
 - Регулировка громкости физического выхода через `wpctl` остаётся Linux-only; на Windows/macOS её нужно делать средствами ОС (WASAPI/CoreAudio) отдельной задачей.
 - Трей на Windows/macOS (`tray-icon` backend) и GTK4-окно требуют проверки на рабочем столе: в частности, на macOS приложение должно запускаться в основном потоке (как обычный GUI), а на Windows — с доступными GTK4 DLL в `PATH`.
+
+## GitHub Actions release build
+
+`.github/workflows/release.yml` follows the `andy-ide` pattern:
+
+- `push` of a tag `v*` (or manual `workflow_dispatch`) checks that the tag equals the version in `Cargo.toml`;
+- the `test` job runs `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace` on Ubuntu;
+- `linux` builds `cargo build --release --locked -p headmorph` on Ubuntu 24.04 and packs `headmorph-<version>-x86_64-unknown-linux-gnu.tar.gz`;
+- `windows` builds `x86_64-pc-windows-gnu` in MSYS2 MINGW64 with `mingw-w64-x86_64-gtk4`, packs the exe with its `/mingw64` DLL dependencies and `headmorph-<version>-x86_64-pc-windows-gnu.zip`;
+- `macos` builds `x86_64-apple-darwin` on `macos-26-intel` and `aarch64-apple-darwin` on `macos-14` with Homebrew `gtk4`, packs each `headmorph-<version>-<arch>-apple-darwin.zip`; an unavailable macOS runner does not block the other platforms;
+- `publish` gathers all archives, writes `SHA256SUMS`, creates/updates the GitHub release for the tag (or a draft on manual dispatch). Release notes are taken from `docs/release-notes/<version>.md` when present.
+
+The Linux tarball and macOS zip contain the executable only (plus README/LICENSE); Linux needs PipeWire/ALSA/GTK4 runtime libraries, macOS needs `brew install gtk4`. The Windows zip collects the MSYS2 GTK4 DLLs found by `ldd`; GTK4 data files from MSYS2 are not bundled yet.
+
+Do not tag or push without an explicit request; the workflow only runs once a tag/commit reaches GitHub.
+

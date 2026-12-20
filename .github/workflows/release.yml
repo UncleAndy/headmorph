@@ -1,0 +1,249 @@
+name: release
+
+# One tag, one release: pushing `v0.1.0` builds Linux, Windows and macOS binaries,
+# gathers them into a single GitHub release. The tag must agree with the version
+# in Cargo.toml.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      draft:
+        description: "leave the release as a draft"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+
+jobs:
+  # The version, and whether the tag is the one the code says it is.
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.read.outputs.version }}
+      tag: ${{ steps.read.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: read
+        shell: bash
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            tag="${GITHUB_REF_NAME#v}"
+            if [ "$tag" != "$version" ]; then
+              echo "::error::the tag is $GITHUB_REF_NAME and Cargo.toml says $version"
+              exit 1
+            fi
+            echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=" >> "$GITHUB_OUTPUT"
+          fi
+          echo "building and releasing headmorph $version"
+
+  # The gates a release has to pass on a machine that is not the developer's.
+  test:
+    needs: version
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: system libraries (PipeWire, ALSA, GTK4, libclang for bindgen)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config clang libclang-dev \
+            libpipewire-0.3-dev libasound2-dev libgtk-4-dev
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.95.0
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace --no-fail-fast
+
+  linux:
+    needs: [version, test]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: system libraries (PipeWire, ALSA, GTK4, libclang for bindgen)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config clang libclang-dev \
+            libpipewire-0.3-dev libasound2-dev libgtk-4-dev
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.95.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-x86_64
+      - run: cargo build --release --locked -p headmorph
+      - name: pack
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${{ needs.version.outputs.version }}"
+          name="headmorph-${version}-x86_64-unknown-linux-gnu"
+          mkdir -p "dist/$name"
+          install -m 755 target/release/headmorph "dist/$name/headmorph"
+          install -m 644 README.md LICENSE "dist/$name/"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          ( cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256" )
+          ./target/release/headmorph --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/*.tar.gz*
+          if-no-files-found: error
+
+  windows:
+    needs: [version, test]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          path-type: inherit
+          install: >-
+            mingw-w64-x86_64-toolchain
+            mingw-w64-x86_64-gtk4
+            mingw-w64-x86_64-pkgconf
+            zip
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.95.0
+          targets: x86_64-pc-windows-gnu
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-x86_64-gnu
+      - name: build
+        shell: msys2 {0}
+        run: |
+          export CC_x86_64_pc_windows_gnu=x86_64-w64-mingw32-gcc
+          export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
+          cargo build --release --locked -p headmorph --target x86_64-pc-windows-gnu
+      - name: pack
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          version="${{ needs.version.outputs.version }}"
+          name="headmorph-${version}-x86_64-pc-windows-gnu"
+          mkdir -p "dist/$name"
+          install -m 755 target/x86_64-pc-windows-gnu/release/headmorph.exe "dist/$name/headmorph.exe"
+          while read -r dll; do
+            if [ -f "$dll" ]; then
+              cp -n "$dll" "dist/$name/"
+            fi
+          done < <(ldd "dist/$name/headmorph.exe" | awk '/=> \/mingw64\// {print $3}')
+          install -m 644 README.md LICENSE "dist/$name/"
+          ( cd dist && zip -qr "$name.zip" "$name" && sha256sum "$name.zip" > "$name.zip.sha256" )
+          ./dist/$name/headmorph.exe --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/*.zip*
+          if-no-files-found: error
+
+  macos:
+    needs: [version, test]
+    # Either Intel or Apple Silicon builds the architecture matching its Homebrew
+    # GTK4; an unavailable runner only costs the macOS archive, not the release.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-26-intel
+            target: x86_64-apple-darwin
+            arch: x86_64
+          - runner: macos-14
+            target: aarch64-apple-darwin
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - name: GTK4 and pkg-config
+        run: brew install gtk4 pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.95.0
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: macos-${{ matrix.arch }}
+      - name: build
+        run: cargo build --release --locked -p headmorph --target ${{ matrix.target }}
+      - name: pack
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${{ needs.version.outputs.version }}"
+          name="headmorph-${version}-${{ matrix.arch }}-apple-darwin"
+          mkdir -p "dist/$name"
+          install -m 755 "target/${{ matrix.target }}/release/headmorph" "dist/$name/headmorph"
+          install -m 644 README.md LICENSE "dist/$name/"
+          ( cd dist && zip -qr "$name.zip" "$name" && shasum -a 256 "$name.zip" > "$name.zip.sha256" )
+          "./dist/$name/headmorph" --version
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}
+          path: dist/*.zip*
+          if-no-files-found: error
+
+  # The release itself: every artifact, one set of checksums, one page with notes.
+  publish:
+    needs: [version, test, linux, windows, macos]
+    # Runs when version, tests, Linux and Windows are green, whatever macOS did.
+    if: always() && !cancelled() && needs.version.result == 'success' && needs.test.result == 'success' && needs.linux.result == 'success' && needs.windows.result == 'success'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: one set of checksums over everything
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p release
+          find artifacts -type f \( -name '*.tar.gz' -o -name '*.zip' \) -exec cp {} release/ \;
+          ( cd release && sha256sum -b ./* > SHA256SUMS && cat SHA256SUMS )
+          ls -la release
+      - name: notes
+        shell: bash
+        run: |
+          version="${{ needs.version.outputs.version }}"
+          if [ -f "docs/release-notes/$version.md" ]; then
+            cp "docs/release-notes/$version.md" notes.md
+          else
+            printf '# HeadMorph %s\n' "$version" > notes.md
+          fi
+          if ! find artifacts -name '*apple-darwin.zip' | grep -q .; then
+            printf '\n> macOS: this build has no macOS archive, the macOS jobs did not produce one.\n' >> notes.md
+          fi
+      - name: create the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.version.outputs.tag }}
+          DRAFT: ${{ github.event_name == 'workflow_dispatch' && inputs.draft || false }}
+        run: |
+          set -euo pipefail
+          tag=${TAG:-v${{ needs.version.outputs.version }}}
+          if gh release view "$tag" > /dev/null 2>&1; then
+            gh release upload "$tag" release/* --clobber
+            gh release edit "$tag" --title "HeadMorph $tag" --notes-file notes.md
+          else
+            args=(--title "HeadMorph $tag" --notes-file notes.md)
+            if [ "$DRAFT" = "true" ]; then args+=(--draft); fi
+            gh release create "$tag" "${args[@]}" release/*
+          fi

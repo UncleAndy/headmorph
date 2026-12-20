@@ -305,7 +305,10 @@ impl Engine {
         }
         self.stop_streams();
         let registry_nodes = self.nodes.collect_nodes()?;
-        let entries = enumerate_devices(&self._host, &registry_nodes)?;
+        // cpal's PipeWire Host snapshots devices (including their object serials)
+        // at construction; recreate it so a reconnected output gets a fresh target.
+        let host = pipewire_host()?;
+        let entries = enumerate_devices(&host, &registry_nodes)?;
 
         let source_entry = entries
             .iter()
@@ -430,6 +433,7 @@ impl Engine {
         self.output_id = output_entry.id.clone();
         self.output_description = output_entry.description.clone();
         self.latency_samples = latency_samples;
+        self._host = host;
         Ok(())
     }
 
@@ -471,7 +475,8 @@ impl Engine {
     /// Lists selectable physical outputs as (device id, description).
     pub fn available_outputs(&self) -> AppResult<Vec<(String, String)>> {
         let registry_nodes = self.nodes.collect_nodes()?;
-        let entries = enumerate_devices(&self._host, &registry_nodes)?;
+        let host = pipewire_host()?;
+        let entries = enumerate_devices(&host, &registry_nodes)?;
         Ok(physical_outputs(&entries)
             .into_iter()
             .map(|entry| (entry.id.clone(), entry.description.clone()))

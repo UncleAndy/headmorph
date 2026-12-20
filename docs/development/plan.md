@@ -97,3 +97,9 @@ Deliverables:
 - «Настройки…» открывает единое GTK4-окно: выход, громкость 0–100%, поиск и выбор моделей «Наушники»/«Целевой звук» (каталог + локальные CSV; отсутствующий CSV скачивается при выборе).
 - Модели/выход больше не выбираются из меню трея: GNOME закрывает меню после любого кликабельного пункта, поэтому единое окно — штатный способ настройки.
 
+## Кроссплатформенная сборка (Windows/macOS)
+
+- `pipewire` и `cpal/pipewire` — только Linux target-deps; на Windows/macOS cpal default host, захват default input с внешним виртуальным кабелем.
+- `pw_spike` — Linux-only; GTK4/трей/уведомления общие; `wpctl`-громкость на не-Linux — заглушка.
+- Проверка: `cargo tree`/`cargo check --all-targets`/clippy для `x86_64-pc-windows-gnu` и `aarch64-apple-darwin`; реальная сборка/запуск — на целевой ОС (`docs/development/cross-platform-build.md`).
+

@@ -8,8 +8,7 @@ use std::time::{Duration, Instant};
 use headmorph::SAMPLE_RATE_HZ;
 use headmorph::config::AppConfig;
 use headmorph::devices::{
-    enumerate_devices, format_stream_config, physical_outputs, pipewire_host,
-    resolve_physical_output,
+    audio_host, enumerate_devices, format_stream_config, physical_outputs, resolve_physical_output,
 };
 use headmorph::engine::Engine;
 use headmorph::error::{AppError, AppResult};
@@ -30,7 +29,7 @@ fn main() -> ExitCode {
 
 fn print_help() {
     println!(
-        "headmorph {}\n\nUsage:\n  headmorph [--config <path>] outputs\n  headmorph [--config <path>] models\n  headmorph [--config <path>] set-output <substring>\n  headmorph [--config <path>] set-source <model>\n  headmorph [--config <path>] set-target <model>\n  headmorph [--config <path>] set-profile <profile.toml>\n  headmorph [--config <path>] set-measurements-dir <directory>\n  headmorph [--config <path>] show-config\n  headmorph [--config <path>] run\n  headmorph [--config <path>] tray\n  headmorph --help | --version\n\nDefault config path: $XDG_CONFIG_HOME/headmorph/config.toml or $HOME/.config/headmorph/config.toml.\n`outputs` lists selectable physical outputs; `models` lists CSV curves in the\nmeasurement library; `set-source`/`set-target` choose the headphone pair.\n`set-profile` sets the pair from a generated profile's model names.",
+        "headmorph {}\n\nUsage:\n  headmorph [--config <path>] outputs\n  headmorph [--config <path>] models\n  headmorph [--config <path>] set-output <substring>\n  headmorph [--config <path>] set-source <model>\n  headmorph [--config <path>] set-target <model>\n  headmorph [--config <path>] set-profile <profile.toml>\n  headmorph [--config <path>] set-measurements-dir <directory>\n  headmorph [--config <path>] show-config\n  headmorph [--config <path>] run\n  headmorph [--config <path>] tray\n  headmorph --help | --version\n\nDefault config path: $XDG_CONFIG_HOME/headmorph/config.toml, $HOME/.config/headmorph/config.toml, or %APPDATA%\\headmorph\\config.toml on Windows.\n`outputs` lists selectable physical outputs; `models` lists CSV curves in the\nmeasurement library; `set-source`/`set-target` choose the headphone pair.\n`set-profile` sets the pair from a generated profile's model names.",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -131,7 +130,7 @@ fn run_cli(args: &[String]) -> AppResult<ExitCode> {
 fn command_outputs() -> AppResult<()> {
     let virtual_nodes = VirtualNodes::create()?;
     let nodes = virtual_nodes.collect_nodes()?;
-    let host = pipewire_host()?;
+    let host = audio_host()?;
     let entries = enumerate_devices(&host, &nodes)?;
     let outputs = physical_outputs(&entries);
     if outputs.is_empty() {
@@ -153,7 +152,7 @@ fn command_outputs() -> AppResult<()> {
 fn command_set_output(config_path: &Path, query: &str) -> AppResult<()> {
     let virtual_nodes = VirtualNodes::create()?;
     let nodes = virtual_nodes.collect_nodes()?;
-    let host = pipewire_host()?;
+    let host = audio_host()?;
     let entries = enumerate_devices(&host, &nodes)?;
     let entry = resolve_physical_output(&entries, query)?;
     let mut config = AppConfig::load_or_default(config_path)?;

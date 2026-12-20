@@ -1,5 +1,7 @@
+#[cfg(target_os = "linux")]
+use cpal::HostId;
 use cpal::traits::{DeviceTrait, HostTrait};
-use cpal::{BufferSize, Device, Host, HostId, SampleFormat, StreamConfig, SupportedStreamConfig};
+use cpal::{BufferSize, Device, Host, SampleFormat, StreamConfig, SupportedStreamConfig};
 
 use crate::CHANNELS;
 use crate::error::{AppError, AppResult};
@@ -26,10 +28,22 @@ pub struct DeviceEntry {
     pub node: Option<NodeInfo>,
 }
 
-/// Opens the cpal PipeWire host.
-pub fn pipewire_host() -> AppResult<Host> {
+/// Opens the cpal host used by the current platform.
+///
+/// Linux uses cpal's PipeWire host so the app can address its virtual nodes by
+/// PipeWire node name. Windows and macOS use cpal's native default host
+/// (WASAPI/CoreAudio); the capture side reads the system default input, so an
+/// external virtual audio cable (VB-Cable, BlackHole, Loopback) can feed it.
+#[cfg(target_os = "linux")]
+pub fn audio_host() -> AppResult<Host> {
     cpal::host_from_id(HostId::PipeWire)
         .map_err(|error| AppError::new(format!("cpal PipeWire host unavailable: {error}")))
+}
+
+/// Opens the platform's default cpal host.
+#[cfg(not(target_os = "linux"))]
+pub fn audio_host() -> AppResult<Host> {
+    Ok(cpal::default_host())
 }
 
 /// Enumerates cpal devices and joins them with registry node information.
@@ -86,7 +100,9 @@ fn is_physical_output_parts(id: &str, supports_output: bool, node: Option<&NodeI
     }
     match node {
         Some(node) => node.media_class == "Audio/Sink" && node.has_device_id,
-        None => false,
+        // Windows/macOS have no PipeWire registry metadata; every non-virtual
+        // cpal output device is selectable there.
+        None => cfg!(not(target_os = "linux")),
     }
 }
 

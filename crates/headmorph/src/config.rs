@@ -131,8 +131,14 @@ impl AppConfig {
                 .join("headmorph")
                 .join("config.toml"));
         }
+        #[cfg(windows)]
+        if let Some(appdata) = env::var_os("APPDATA")
+            && !appdata.is_empty()
+        {
+            return Ok(PathBuf::from(appdata).join("headmorph").join("config.toml"));
+        }
         Err(AppError::new(
-            "cannot determine config path: set XDG_CONFIG_HOME or HOME, or pass --config <path>",
+            "cannot determine config path: set XDG_CONFIG_HOME, HOME or APPDATA, or pass --config <path>",
         ))
     }
 
@@ -156,8 +162,14 @@ impl AppConfig {
                 .join("headmorph")
                 .join("measurements"));
         }
+        #[cfg(windows)]
+        if let Some(local) = env::var_os("LOCALAPPDATA")
+            && !local.is_empty()
+        {
+            return Ok(PathBuf::from(local).join("headmorph").join("measurements"));
+        }
         Err(AppError::new(
-            "cannot determine measurements directory: set XDG_DATA_HOME or HOME, or measurements_dir in config",
+            "cannot determine measurements directory: set XDG_DATA_HOME, HOME or LOCALAPPDATA, or measurements_dir in config",
         ))
     }
 
@@ -177,8 +189,14 @@ impl AppConfig {
                 .join("headmorph")
                 .join("profiles"));
         }
+        #[cfg(windows)]
+        if let Some(local) = env::var_os("LOCALAPPDATA")
+            && !local.is_empty()
+        {
+            return Ok(PathBuf::from(local).join("headmorph").join("profiles"));
+        }
         Err(AppError::new(
-            "cannot determine cache directory: set XDG_CACHE_HOME or HOME",
+            "cannot determine cache directory: set XDG_CACHE_HOME, HOME or LOCALAPPDATA",
         ))
     }
 }

@@ -133,6 +133,13 @@
 - В окне настроек блоки выбора моделей по умолчанию свёрнуты: видна строка «Сейчас: <модель>» и кнопка «…» справа, раскрывающая поиск и список; при открытии окна поиск сбрасывается, раскрытый список прокручивается к текущей модели.
 - Одинаковые модели в «Наушники» и «Целевой звук» запрещены: выбор отклоняется с уведомлением в окне трея, CLI `set-source`/`set-target` возвращает ошибку, а `validate_for_run` не позволяет запустить коррекцию с тождественной парой.
 
+## Кроссплатформенная сборка (Windows и macOS)
+
+- `pipewire` и feature `cpal/pipewire` перенесены в `[target.'cfg(target_os = "linux")'.dependencies]`; Linux-путь и его зависимости не изменены, а на Windows/macOS используется `cpal::default_host()` (WASAPI/CoreAudio). `devices::audio_host()` выбирает PipeWire-хост на Linux и default host на остальных ОС.
+- `VirtualNodes` на не-Linux — no-op: узлы PipeWire не создаются, движок захватывает системный вход по умолчанию; для реального использования нужен внешний виртуальный кабель (VB-Cable/BlackHole). Выбор физического выхода идёт по cpal-устройствам; проверка потери выхода/enumerate работает через default host. `wpctl`-громкость на не-Linux — честные no-op/ошибка «not implemented»; `remember/restore_output_volume` ничего не делают.
+- GTK4-окно настроек, трей (`tray-icon`/`muda`), уведомления (`notify-rust`) и `signal-hook` остаются общими для всех ОС. На Windows добавлены fallback-пути конфига/данных/кэша через `APPDATA`/`LOCALAPPDATA`. `pw_spike` — Linux-only пример (на других ОС компилируется заглушка).
+- Проверено на Linux-хосте: `cargo tree` для `x86_64-pc-windows-gnu`/`aarch64-apple-darwin` без pipewire-крейтов; `cargo check --all-targets` и clippy для обоих таргетов; Linux `clippy`/`fmt`/тесты зелёные. Настоящая линковка/запуск Windows/macOS и выбор аудиоустройств требуют целевой ОС (GTK4, Xcode CLT, MSYS2); см. `docs/development/cross-platform-build.md`.
+
 ## Открытые вопросы
 
 - `tray-icon` 0.28.0: feature `ksni` в крейте есть (default — `libappindicator`,

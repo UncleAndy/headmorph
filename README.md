@@ -1,6 +1,6 @@
 # HeadMorph
 
-HeadMorph corrects the tonal balance of headphones on Linux. System audio goes through a virtual PipeWire sink, passes through a minimum-phase FIR correction (Denon AH-D7200 corrected towards Beyerdynamic DT 770 Pro in the MVP), and is played to an explicitly selected physical output.
+HeadMorph corrects the tonal balance of headphones. On Linux system audio goes through a virtual PipeWire sink, passes through a minimum-phase FIR correction (Denon AH-D7200 corrected towards Beyerdynamic DT 770 Pro in the MVP), and is played to an explicitly selected physical output. The same Rust workspace also builds for Windows and macOS (see Cross-platform builds below).
 
 Status: stages 0-6 of the development plan are implemented; the MVP was accepted on the target machine on 2026-12-20 (listening check on Denon AH-D7200 vs DT 770 Pro, output-loss/reconnect scenario, tray and volume controls). After acceptance, a catalog of available headphone measurements with on-demand CSV download and a unified settings window were added. Version `0.1.0` is not tagged yet.
 
@@ -19,7 +19,7 @@ cpal capture -> dsp-core FIR (2048 taps @ 48 kHz, min-phase) -> cpal playback
                                                     selected physical output
 ```
 
-- Tonal correction only: no room, HRTF/BRIR, crossfeed, profile catalogue, DAW plugin or Windows support in the MVP.
+- Tonal correction only: no room, HRTF/BRIR, crossfeed, or DAW plugin. Linux uses PipeWire virtual nodes; Windows/macOS builds use cpal default host plus an external virtual audio cable.
 - The filter is a minimum-phase FIR of 2048 taps at 48 kHz, synthesized offline from `G(f) = L_DT770(f) - L_Denon(f)` on a common log-frequency grid with 1/3-octave smoothing, clamped to +/-12 dB. Preamp is `-(max G + 1 dB)`.
 - The correction profile is data: a TOML file with provenance (source, rig, date), sample rate, FIR coefficients, preamp and a licensing note.
 
@@ -30,7 +30,7 @@ cpal capture -> dsp-core FIR (2048 taps @ 48 kHz, min-phase) -> cpal playback
 | `crates/dsp-core` | FIR synthesis, magnitude response measurement, offline and streaming convolution |
 | `crates/profile` | measurement CSV parsing, correction curve, profile model and validation |
 | `tools/profile-gen` | offline CLI: two CSV curves -> profile; WAV -> processed WAV |
-| `crates/headmorph` | application binary (PipeWire backend, audio pipeline, tray, volume window); plus the `pw_spike` example (stage 3) |
+| `crates/headmorph` | application binary (audio pipeline, PipeWire backend on Linux / cpal default host elsewhere, tray, unified settings window); plus the `pw_spike` example (stage 3, Linux-only) |
 | `crates/headmorph/data/models.csv` | bundled catalog of oratory1990 over-ear headphone measurements (`model;url`) |
 | `docs/architecture/architecture.md` | approved MVP architecture, version 1.0 |
 | `docs/development/plan.md` | stages 0-6 with deliverables and acceptance gates |
@@ -50,6 +50,15 @@ nix develop --command cargo build
 ```
 
 The dev profile uses `opt-level = 1`: the streaming FIR convolution must finish well inside the PipeWire quantum, and a fully unoptimized debug build overran it and caused xruns/clicks. Use `--release` for playback when convenient.
+
+## Cross-platform builds (Windows and macOS)
+
+The workspace compiles for Windows and macOS without changes to the Linux path. Exact requirements, commands and the verification boundary (what was type-checked from Linux vs what still needs a native OS) are in `docs/development/cross-platform-build.md`.
+
+Short version:
+- Windows (MSYS2 MINGW64): install `mingw-w64-x86_64-gtk4` and `mingw-w64-x86_64-pkgconf`, add the GNU Rust target, then `cargo build --release -p headmorph --target x86_64-pc-windows-gnu`.
+- macOS: install GTK4 and `pkg-config` with Homebrew, then `cargo build --release -p headmorph`.
+- On Windows/macOS there are no PipeWire virtual nodes: install an external virtual audio cable (VB-Cable/BlackHole), make its output the system output and its input the default input; HeadMorph captures the default input and plays to the selected physical output. `wpctl` volume control and the `pw_spike` example remain Linux-only.
 
 ## Offline profile generation and WAV preview
 
@@ -112,8 +121,8 @@ nix develop --command cargo run -p headmorph --example pw_spike -- --output "<su
 
 ## Limitations (MVP)
 
-- Linux + PipeWire/WirePlumber only; the system output must be selected manually as `HeadMorph Virtual Sink`.
-- Tonal correction only: no crossfeed, HRTF/BRIR, reverb, profile catalogue, DAW plugin or Windows support.
+- On Linux the system output must be selected manually as `HeadMorph Virtual Sink`; on Windows/macOS an external virtual audio cable feeds the default input (no in-process virtual nodes yet).
+- Tonal correction only: no crossfeed, HRTF/BRIR, reverb, or DAW plugin. Windows/macOS compilation is supported; PipeWire virtual nodes, `wpctl` volume control and `pw_spike` stay Linux-only.
 - Measurement curves belong to oratory1990/AutoEq; the bundled catalog contains only model names and raw GitHub URLs, and downloaded CSV files/derived profiles are kept locally and not committed. The catalog currently covers oratory1990 over-ear headphone measurements (filtered by files containing `frequency,raw`); in-ear models are not included yet. The DT 770 Pro impedance variant used by the measurement is not confirmed; the measurement rig is oratory1990.
 - If the selected physical output disappears, playback stops with a warning; when the same output returns, playback resumes automatically. No automatic switch to a different output.
 - Physical output volume is not changed at startup; remembered level is restored on application exit, and other in-session adjustment is done only via the `Настройки…` window.
@@ -128,5 +137,6 @@ nix develop --command cargo run -p headmorph --example pw_spike -- --output "<su
 
 - `docs/architecture/architecture.md` - MVP architecture (approved, v1.0)
 - `docs/development/plan.md` - development plan
+- `docs/development/cross-platform-build.md` - Windows/macOS build instructions and verification status
 - `docs/decisions.md` - decisions journal
 - `docs/idea/idea.md` - raw research notes

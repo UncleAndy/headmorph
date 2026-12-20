@@ -1,7 +1,9 @@
 //! Control of the physical output volume through WirePlumber's `wpctl`.
 
 use std::process::Command;
+#[cfg(target_os = "linux")]
 use std::sync::mpsc;
+#[cfg(target_os = "linux")]
 use std::time::{Duration, Instant};
 
 use crate::error::{AppError, AppResult};
@@ -56,6 +58,7 @@ fn run_wpctl_sync(program: &str, args: &[&str]) -> AppResult<String> {
 ///
 /// WirePlumber needs the application's PipeWire loop serviced while it handles
 /// control requests; blocking the main thread deadlocks the request.
+#[cfg(target_os = "linux")]
 pub fn run_wpctl_with_pump<F: FnMut()>(args: &[String], mut pump: F) -> AppResult<String> {
     let args = args.to_vec();
     let (sender, receiver) = mpsc::channel();
@@ -91,6 +94,15 @@ pub fn run_wpctl_with_pump<F: FnMut()>(args: &[String], mut pump: F) -> AppResul
     }
 }
 
+/// `wpctl`/PipeWire volume control is not available outside Linux.
+#[cfg(not(target_os = "linux"))]
+pub fn run_wpctl_with_pump<F: FnMut()>(args: &[String], _pump: F) -> AppResult<String> {
+    Err(AppError::new(format!(
+        "wpctl volume control is only available on Linux/PipeWire (requested: {})",
+        args.join(" ")
+    )))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -115,6 +127,7 @@ mod tests {
         assert!(error.to_string().contains("failed to run"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn accepts_successful_command() {
         run_wpctl_sync("true", &["set-volume", "78", "0.5"])

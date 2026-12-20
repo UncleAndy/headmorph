@@ -1,18 +1,33 @@
+#[cfg(target_os = "linux")]
 use std::cell::RefCell;
+#[cfg(target_os = "linux")]
 use std::ffi::CString;
+#[cfg(target_os = "linux")]
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(target_os = "linux")]
+use std::time::Instant;
 
+#[cfg(target_os = "linux")]
 use pipewire::context::ContextRc;
+#[cfg(target_os = "linux")]
 use pipewire::core::CoreRc;
+#[cfg(target_os = "linux")]
 use pipewire::loop_::Timeout;
+#[cfg(target_os = "linux")]
 use pipewire::main_loop::MainLoopRc;
+#[cfg(target_os = "linux")]
 use pipewire::registry::GlobalObject;
+#[cfg(target_os = "linux")]
 use pipewire::spa::utils::dict::DictRef;
+#[cfg(target_os = "linux")]
 use pipewire::types::ObjectType;
 
+#[cfg(any(target_os = "linux", test))]
 use crate::SAMPLE_RATE_HZ;
-use crate::error::{AppError, AppResult};
+#[cfg(target_os = "linux")]
+use crate::error::AppError;
+use crate::error::AppResult;
 
 /// Node name of the HeadMorph virtual sink (system audio plays into it).
 pub const SINK_NAME: &str = "headmorph-sink";
@@ -39,12 +54,14 @@ pub struct NodeInfo {
 }
 
 /// Connection to PipeWire in the process's own main loop and context.
+#[cfg(target_os = "linux")]
 pub struct PipeWireSession {
     main_loop: MainLoopRc,
     _context: ContextRc,
     core: CoreRc,
 }
 
+#[cfg(target_os = "linux")]
 impl PipeWireSession {
     /// Connects to the running PipeWire daemon.
     pub fn connect() -> AppResult<Self> {
@@ -134,10 +151,16 @@ impl PipeWireSession {
 
 /// The application's virtual loopback pair: an `Audio/Sink` for system audio
 /// and a paired `Audio/Source` that the application captures from.
+///
+/// On Windows/macOS no in-process virtual nodes exist: the struct is a no-op
+/// and the engine captures from the system default input, so an external
+/// virtual audio cable can be used instead of PipeWire loopback.
 pub struct VirtualNodes {
+    #[cfg(target_os = "linux")]
     session: PipeWireSession,
 }
 
+#[cfg(target_os = "linux")]
 impl VirtualNodes {
     /// Creates the loopback module and waits until both virtual nodes appear.
     pub fn create() -> AppResult<Self> {
@@ -177,6 +200,23 @@ impl VirtualNodes {
     }
 }
 
+#[cfg(not(target_os = "linux"))]
+impl VirtualNodes {
+    /// No-op on platforms without PipeWire; external virtual audio cables are used.
+    pub fn create() -> AppResult<Self> {
+        Ok(Self {})
+    }
+
+    /// Processes platform audio events for at most `timeout` (no-op here).
+    pub fn pump(&self, _timeout: Duration) {}
+
+    /// No PipeWire registry exists on this platform.
+    pub fn collect_nodes(&self) -> AppResult<Vec<NodeInfo>> {
+        Ok(Vec::new())
+    }
+}
+
+#[cfg(any(target_os = "linux", test))]
 fn loopback_arguments() -> String {
     format!(
         "\

@@ -7,13 +7,15 @@ use cpal::{ErrorKind, Host, Stream};
 
 use crate::config::AppConfig;
 use crate::devices::{
-    enumerate_devices, find_physical_output_by_id, physical_outputs, pipewire_host, select_config,
+    audio_host, enumerate_devices, find_physical_output_by_id, physical_outputs, select_config,
 };
 use crate::error::{AppError, AppResult};
 use crate::processor::StereoProcessor;
 use crate::ring::SampleRing;
 use crate::state::{AppState, StateEvent, StateMachine};
-use crate::virtual_nodes::{SINK_NAME, SOURCE_NAME, VirtualNodes};
+use crate::virtual_nodes::VirtualNodes;
+#[cfg(target_os = "linux")]
+use crate::virtual_nodes::{SINK_NAME, SOURCE_NAME};
 use crate::{CHANNELS, SAMPLE_RATE_HZ};
 
 /// Capacity of the capture-to-playback ring in samples (32 768 samples = 8192 stereo frames).
@@ -188,7 +190,7 @@ impl Engine {
     /// available to the system between Stop and Start.
     pub fn new(config: &AppConfig) -> AppResult<Self> {
         let nodes = VirtualNodes::create()?;
-        let host = pipewire_host()?;
+        let host = audio_host()?;
         let mut engine = Self {
             nodes,
             _host: host,
@@ -213,6 +215,7 @@ impl Engine {
     }
 
     /// Node id of a physical output by its PipeWire node name.
+    #[cfg(target_os = "linux")]
     pub fn output_node_id(&self, name: &str) -> AppResult<Option<u32>> {
         let nodes = self.nodes.collect_nodes()?;
         Ok(nodes
@@ -223,6 +226,7 @@ impl Engine {
             .map(|node| node.id))
     }
 
+    #[cfg(target_os = "linux")]
     fn wpctl(&self, args: &[String]) -> AppResult<String> {
         crate::volume::run_wpctl_with_pump(args, || self.nodes.pump(Duration::from_millis(10)))
     }
@@ -232,25 +236,41 @@ impl Engine {
     /// Does not change any volume: all in-session adjustment happens through
     /// the volume window, and the remembered level is used only on exit.
     pub fn remember_output_volume(&mut self, config: &AppConfig) -> AppResult<()> {
-        if config.output.trim().is_empty() {
-            return Ok(());
+        #[cfg(target_os = "linux")]
+        {
+            if config.output.trim().is_empty() {
+                return Ok(());
+            }
+            let Some(node_id) = self.output_node_id(&config.output)? else {
+                return Ok(());
+            };
+            let output = self.wpctl(&["get-volume".to_string(), node_id.to_string()])?;
+            let volume = crate::volume::parse_wpctl_volume(&output)?;
+            self.saved_output = Some((config.output.clone(), volume));
+            Ok(())
         }
-        let Some(node_id) = self.output_node_id(&config.output)? else {
-            return Ok(());
-        };
-        let output = self.wpctl(&["get-volume".to_string(), node_id.to_string()])?;
-        let volume = crate::volume::parse_wpctl_volume(&output)?;
-        self.saved_output = Some((config.output.clone(), volume));
-        Ok(())
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = config;
+            Ok(())
+        }
     }
 
-    /// Current linear volume of a physical output (`None` when it is not present).
+    /// Current linear volume of a physical output (`None` when unavailable).
     pub fn output_volume(&self, output_id: &str) -> AppResult<Option<f32>> {
-        let Some(node_id) = self.output_node_id(output_id)? else {
-            return Ok(None);
-        };
-        let output = self.wpctl(&["get-volume".to_string(), node_id.to_string()])?;
-        Ok(Some(crate::volume::parse_wpctl_volume(&output)?))
+        #[cfg(target_os = "linux")]
+        {
+            let Some(node_id) = self.output_node_id(output_id)? else {
+                return Ok(None);
+            };
+            let output = self.wpctl(&["get-volume".to_string(), node_id.to_string()])?;
+            Ok(Some(crate::volume::parse_wpctl_volume(&output)?))
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = output_id;
+            Ok(None)
+        }
     }
 
     /// Sets the physical output volume from the settings window (0.0..=1.0).
@@ -260,32 +280,51 @@ impl Engine {
                 "output volume {volume} is outside 0.0..=1.0"
             )));
         }
-        let Some(node_id) = self.output_node_id(output_id)? else {
-            return Err(AppError::new(format!(
-                "selected physical output '{output_id}' is not available"
-            )));
-        };
-        self.wpctl(&[
-            "set-volume".to_string(),
-            node_id.to_string(),
-            format!("{volume:.4}"),
-        ])?;
-        Ok(())
+        #[cfg(target_os = "linux")]
+        {
+            let Some(node_id) = self.output_node_id(output_id)? else {
+                return Err(AppError::new(format!(
+                    "selected physical output '{output_id}' is not available"
+                )));
+            };
+            self.wpctl(&[
+                "set-volume".to_string(),
+                node_id.to_string(),
+                format!("{volume:.4}"),
+            ])?;
+            Ok(())
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = output_id;
+            Err(AppError::new(format!(
+                "output volume control is not implemented on {}; use the system mixer",
+                std::env::consts::OS
+            )))
+        }
     }
 
     /// Restores the remembered volume to the physical output (idempotent, exit only).
     pub fn restore_output_volume(&mut self) -> AppResult<()> {
-        let Some((output_name, volume)) = self.saved_output.take() else {
-            return Ok(());
-        };
-        if let Some(node_id) = self.output_node_id(&output_name)? {
-            self.wpctl(&[
-                "set-volume".to_string(),
-                node_id.to_string(),
-                format!("{volume:.6}"),
-            ])?;
+        #[cfg(target_os = "linux")]
+        {
+            let Some((output_name, volume)) = self.saved_output.take() else {
+                return Ok(());
+            };
+            if let Some(node_id) = self.output_node_id(&output_name)? {
+                self.wpctl(&[
+                    "set-volume".to_string(),
+                    node_id.to_string(),
+                    format!("{volume:.6}"),
+                ])?;
+            }
+            Ok(())
         }
-        Ok(())
+        #[cfg(not(target_os = "linux"))]
+        {
+            self.saved_output = None;
+            Ok(())
+        }
     }
 
     /// Enables correction on the selected physical output (state must be Idle).
@@ -336,30 +375,8 @@ impl Engine {
         let registry_nodes = self.nodes.collect_nodes()?;
         // cpal's PipeWire Host snapshots devices (including their object serials)
         // at construction; recreate it so a reconnected output gets a fresh target.
-        let host = pipewire_host()?;
+        let host = audio_host()?;
         let entries = enumerate_devices(&host, &registry_nodes)?;
-
-        let source_entry = entries
-            .iter()
-            .find(|entry| entry.id == SOURCE_NAME)
-            .ok_or_else(|| AppError::new("virtual source is missing from cpal devices"))?;
-        let sink_entry = entries
-            .iter()
-            .find(|entry| entry.id == SINK_NAME)
-            .ok_or_else(|| AppError::new("virtual sink is missing from cpal devices"))?;
-        if !source_entry.supports_input
-            || !crate::devices::is_own_virtual_node(source_entry, SOURCE_NAME, "Audio/Source")
-        {
-            return Err(AppError::new(
-                "virtual source is not an input Audio/Source node",
-            ));
-        }
-        if !crate::devices::is_own_virtual_node(sink_entry, SINK_NAME, "Audio/Sink") {
-            return Err(AppError::new(
-                "virtual sink is not a virtual Audio/Sink node",
-            ));
-        }
-
         let output_entry =
             find_physical_output_by_id(&entries, &config.output).ok_or_else(|| {
                 AppError::new(format!(
@@ -367,7 +384,41 @@ impl Engine {
                     config.output
                 ))
             })?;
-        let input_config = select_config(&source_entry.device, true, SAMPLE_RATE_HZ)?;
+
+        #[cfg(target_os = "linux")]
+        let source_device = {
+            let source_entry = entries
+                .iter()
+                .find(|entry| entry.id == SOURCE_NAME)
+                .ok_or_else(|| AppError::new("virtual source is missing from cpal devices"))?;
+            let sink_entry = entries
+                .iter()
+                .find(|entry| entry.id == SINK_NAME)
+                .ok_or_else(|| AppError::new("virtual sink is missing from cpal devices"))?;
+            if !source_entry.supports_input
+                || !crate::devices::is_own_virtual_node(source_entry, SOURCE_NAME, "Audio/Source")
+            {
+                return Err(AppError::new(
+                    "virtual source is not an input Audio/Source node",
+                ));
+            }
+            if !crate::devices::is_own_virtual_node(sink_entry, SINK_NAME, "Audio/Sink") {
+                return Err(AppError::new(
+                    "virtual sink is not a virtual Audio/Sink node",
+                ));
+            }
+            source_entry.device.clone()
+        };
+        #[cfg(not(target_os = "linux"))]
+        let source_device = {
+            cpal::traits::HostTrait::default_input_device(&host).ok_or_else(|| {
+                AppError::new(
+                    "no default input device is available for capture; route system audio into a virtual audio cable installed as the default input",
+                )
+            })?
+        };
+
+        let input_config = select_config(&source_device, true, SAMPLE_RATE_HZ)?;
         let output_config = select_config(&output_entry.device, false, SAMPLE_RATE_HZ)?;
 
         let processor = match profile {
@@ -388,8 +439,7 @@ impl Engine {
         let input_shared_data = shared.clone();
         let input_shared_error = shared.clone();
         let input_shutdown = shutting_down.clone();
-        let input_stream = source_entry
-            .device
+        let input_stream = source_device
             .build_input_stream::<f32, _, _>(
                 input_config,
                 move |data: &[f32], _info| {
@@ -504,7 +554,7 @@ impl Engine {
     /// Lists selectable physical outputs as (device id, description).
     pub fn available_outputs(&self) -> AppResult<Vec<(String, String)>> {
         let registry_nodes = self.nodes.collect_nodes()?;
-        let host = pipewire_host()?;
+        let host = audio_host()?;
         let entries = enumerate_devices(&host, &registry_nodes)?;
         Ok(physical_outputs(&entries)
             .into_iter()
@@ -512,12 +562,21 @@ impl Engine {
             .collect())
     }
 
-    /// True when the named physical output node is present in the PipeWire registry.
+    /// True when the named physical output node is present.
+    #[cfg(target_os = "linux")]
     pub fn output_available(&self, output_id: &str) -> AppResult<bool> {
         let nodes = self.nodes.collect_nodes()?;
         Ok(nodes.iter().any(|node| {
             node.name == output_id && node.media_class == "Audio/Sink" && node.has_device_id
         }))
+    }
+
+    /// True when the named physical output is still enumerated by cpal.
+    #[cfg(not(target_os = "linux"))]
+    pub fn output_available(&self, output_id: &str) -> AppResult<bool> {
+        let host = audio_host()?;
+        let entries = enumerate_devices(&host, &[])?;
+        Ok(find_physical_output_by_id(&entries, output_id).is_some())
     }
 
     /// Checks that the selected physical output is still present in the PipeWire registry.

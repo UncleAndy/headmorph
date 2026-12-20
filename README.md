@@ -84,7 +84,7 @@ nix develop --command cargo run -p truephone-app -- show-config
 nix develop --command cargo run -p truephone-app -- run
 ```
 
-`run` creates the virtual loopback pair (`truephone-sink` / `truephone-source`), captures from the virtual source, applies the profile through a 256-sample-latency streaming FIR, and plays to the selected physical output at 48 kHz stereo F32. Select `TruePhone Virtual Sink` as the system output to route system audio through the app. If the selected output disappears, playback stops with a warning and exit code 1; there is no automatic output switch — run `set-output` for the new output and `run` again.
+`run` creates the virtual loopback pair (`truephone-sink` / `truephone-source`), sets the selected physical output volume to 100% via `wpctl set-volume <node-id> 1.0`, captures from the virtual source, applies the profile through a 256-sample-latency streaming FIR, and plays to the selected physical output at 48 kHz stereo F32. Select `TruePhone Virtual Sink` as the system output to route system audio through the app. If the selected output disappears, playback stops with a warning and exit code 1; there is no automatic output switch — run `set-output` for the new output and `run` again.
 
 ## PipeWire spike (stage 3)
 

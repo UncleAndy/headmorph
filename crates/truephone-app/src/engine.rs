@@ -231,6 +231,16 @@ impl Engine {
                     config.output
                 ))
             })?;
+        if let Some(node) = output_entry.node.as_ref() {
+            let node_id = node.id;
+            // Run wpctl off the main thread: WirePlumber needs this client's
+            // PipeWire main loop to keep running while it handles the request.
+            std::thread::spawn(move || {
+                if let Err(error) = crate::volume::maximize_output_volume(node_id) {
+                    eprintln!("warning: failed to set output volume to maximum: {error}");
+                }
+            });
+        }
 
         let input_config = select_config(&source_entry.device, true, SAMPLE_RATE_HZ)?;
         let output_config = select_config(&output_entry.device, false, SAMPLE_RATE_HZ)?;

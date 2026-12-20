@@ -2,7 +2,7 @@
 
 TruePhone corrects the tonal balance of headphones on Linux. System audio goes through a virtual PipeWire sink, passes through a minimum-phase FIR correction (Denon AH-D7200 corrected towards Beyerdynamic DT 770 Pro in the MVP), and is played to an explicitly selected physical output.
 
-Status: stages 0-3 of the development plan are implemented - workspace, build environment, profile data model, offline minimum-phase FIR generation and WAV preview, a streaming FIR convolver with a fixed 256-sample latency and no allocations on the audio path, and a PipeWire spike (virtual loopback pair, cpal enumeration, loopback self-test) verified in a sandbox. Physical-output playback and 48 kHz hardware behaviour still need confirmation on the target machine; the application pipeline and tray application (stages 4-5) are not implemented yet.
+Status: stages 0-3 of the development plan are implemented - workspace, build environment, profile data model, offline minimum-phase FIR generation and WAV preview, a streaming FIR convolver with a fixed 256-sample latency and no allocations on the audio path, and a PipeWire spike (virtual loopback pair, cpal enumeration, loopback self-test) verified in a sandbox and on the target machine (48 kHz tone heard on Denon AH-D7200 through the Steinberg UR22C output). The application pipeline and tray application (stages 4-5) are not implemented yet.
 
 ## Architecture (MVP)
 

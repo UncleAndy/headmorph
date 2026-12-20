@@ -2,7 +2,7 @@
 
 HeadMorph corrects the tonal balance of headphones on Linux. System audio goes through a virtual PipeWire sink, passes through a minimum-phase FIR correction (Denon AH-D7200 corrected towards Beyerdynamic DT 770 Pro in the MVP), and is played to an explicitly selected physical output.
 
-Status: stages 0-6 of the development plan are implemented; the MVP was accepted on the target machine on 2026-12-20 (listening check on Denon AH-D7200 vs DT 770 Pro, output-loss/reconnect scenario, tray and volume-window checks). Release version `0.1.0`.
+Status: stages 0-6 of the development plan are implemented; the MVP was accepted on the target machine on 2026-12-20 (listening check on Denon AH-D7200 vs DT 770 Pro, output-loss/reconnect scenario, tray and volume-window checks). After acceptance, a catalog of available headphone measurements with on-demand CSV download was added. Version `0.1.0` is not tagged yet.
 
 ## Architecture (MVP)
 
@@ -31,6 +31,7 @@ cpal capture -> dsp-core FIR (2048 taps @ 48 kHz, min-phase) -> cpal playback
 | `crates/profile` | measurement CSV parsing, correction curve, profile model and validation |
 | `tools/profile-gen` | offline CLI: two CSV curves -> profile; WAV -> processed WAV |
 | `crates/headmorph` | application binary (PipeWire backend, audio pipeline, tray, volume window); plus the `pw_spike` example (stage 3) |
+| `crates/headmorph/data/models.csv` | bundled catalog of oratory1990 over-ear headphone measurements (`model;url`) |
 | `docs/architecture/architecture.md` | approved MVP architecture, version 1.0 |
 | `docs/development/plan.md` | stages 0-6 with deliverables and acceptance gates |
 | `docs/decisions.md` | locked project decisions journal |
@@ -39,6 +40,7 @@ cpal capture -> dsp-core FIR (2048 taps @ 48 kHz, min-phase) -> cpal playback
 
 - NixOS 26.05 with flakes enabled (the dev shell provides Rust, PipeWire, ALSA, GTK4, pkg-config and clang).
 - A running PipeWire session with WirePlumber.
+- `curl` for downloading a model CSV on first selection (available in a standard NixOS system profile).
 
 ## Build and test
 
@@ -76,7 +78,7 @@ The output is a 32-bit float WAV with the preamp applied.
 
 `headmorph` reads `~/.config/headmorph/config.toml` (`source_model`, `target_model`, `output`, optional `measurements_dir`). Use `--config <path>` to override the config path. An old stage-4 `profile = "..."` config is migrated on load to the source/target model names from that profile.
 
-Headphone models come from CSV files in the measurement library (`~/.local/share/headmorph/measurements/` by default; change it with `set-measurements-dir` or `measurements_dir`). Adding a model means dropping a `Name.csv` (`frequency,raw`) file there. A pair profile is synthesized on demand and cached under `~/.cache/headmorph/profiles/` with a content hash of both CSVs.
+Headphone models come from the bundled catalog (`crates/headmorph/data/models.csv`, columns `model;url`, 522 headphone measurements from AutoEq/oratory1990 over-ear) plus any additional `Name.csv` (`frequency,raw`) files in the local measurement library (`~/.local/share/headmorph/measurements/` by default; change it with `set-measurements-dir` or `measurements_dir`). `models` lists all catalog models and local files. When a catalog model is selected in the tray menu (or with `set-source`/`set-target`) and its CSV is not present locally, HeadMorph downloads it with `curl` into `~/.local/share/headmorph/measurements/<Model>.csv`, validates the CSV and uses it for correction. A pair profile is synthesized on demand and cached under `~/.cache/headmorph/profiles/` with a content hash of both CSVs.
 
 ```sh
 mkdir -p ~/.local/share/headmorph/measurements
@@ -112,7 +114,7 @@ nix develop --command cargo run -p headmorph --example pw_spike -- --output "<su
 
 - Linux + PipeWire/WirePlumber only; the system output must be selected manually as `HeadMorph Virtual Sink`.
 - Tonal correction only: no crossfeed, HRTF/BRIR, reverb, profile catalogue, DAW plugin or Windows support.
-- Measurement curves belong to oratory1990/AutoEq; raw CSV files and derived profiles are not committed. The DT 770 Pro impedance variant used by the measurement is not confirmed; the measurement rig is oratory1990.
+- Measurement curves belong to oratory1990/AutoEq; the bundled catalog contains only model names and raw GitHub URLs, and downloaded CSV files/derived profiles are kept locally and not committed. The catalog currently covers oratory1990 over-ear headphone measurements (filtered by files containing `frequency,raw`); in-ear models are not included yet. The DT 770 Pro impedance variant used by the measurement is not confirmed; the measurement rig is oratory1990.
 - If the selected physical output disappears, playback stops with a warning; when the same output returns, playback resumes automatically. No automatic switch to a different output.
 - Physical output volume is not changed at startup; remembered level is restored on application exit, and other in-session adjustment is done only via the `Громкость выхода…` window.
 

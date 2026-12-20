@@ -13,12 +13,13 @@ use crate::error::{AppError, AppResult};
 const LICENSE_CODE: &str = "MIT";
 const LICENSE_DATA_NOTE: &str = "Derived from local headphone measurements; keep out of the repository and do not redistribute until the measurement terms are confirmed.";
 
-/// Lists model names from the configured measurement library directory.
+/// Lists all available models: bundled catalog plus local CSV files.
 pub fn model_names(config: &AppConfig) -> AppResult<(PathBuf, Vec<String>)> {
     let dir = config.measurements_dir()?;
     let models = profile::list_models(&dir)
         .map_err(|error| AppError::new(format!("measurement library: {error}")))?;
-    Ok((dir, models.into_iter().map(|model| model.name).collect()))
+    let local: Vec<String> = models.into_iter().map(|model| model.name).collect();
+    Ok((dir, crate::catalog::combined_model_names(local)))
 }
 
 /// Loads a profile for the configured source/target model pair.
@@ -28,6 +29,8 @@ pub fn model_names(config: &AppConfig) -> AppResult<(PathBuf, Vec<String>)> {
 /// curves, so editing either CSV produces a fresh profile.
 pub fn resolve_profile(config: &AppConfig) -> AppResult<Profile> {
     config.validate_for_run()?;
+    crate::catalog::ensure_downloaded(config, &config.source_model)?;
+    crate::catalog::ensure_downloaded(config, &config.target_model)?;
     let dir = config.measurements_dir()?;
     let source_entry = profile::find_model(&dir, &config.source_model)
         .map_err(|error| AppError::new(error.to_string()))?;
@@ -149,7 +152,10 @@ mod tests {
         config.measurements_dir = dir.to_string_lossy().into_owned();
         let (reported, names) = model_names(&config).expect("names must list");
         assert_eq!(reported, dir);
-        assert_eq!(names, ["Alpha", "Beta"]);
+        assert!(names.contains(&"Alpha".to_string()));
+        assert!(names.contains(&"Beta".to_string()));
+        assert!(names.contains(&"Denon AH-D7200".to_string()));
+        assert!(names.len() > 500, "catalog models must be listed");
         let _ = fs::remove_dir_all(&dir);
     }
 

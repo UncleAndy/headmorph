@@ -220,6 +220,7 @@ fn command_set_model(config_path: &Path, model: &str, source: bool) -> AppResult
             dir.display()
         )));
     }
+    headmorph::catalog::ensure_downloaded(&config, model)?;
     if source {
         config.source_model = model.to_string();
     } else {

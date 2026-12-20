@@ -162,11 +162,19 @@ impl TrayApp {
             return Ok(false);
         }
         if let Some(model) = id.strip_prefix("source:") {
+            if let Err(error) = crate::catalog::ensure_downloaded(&self.config, model) {
+                notify_error(&format!("Не удалось загрузить модель '{model}': {error}"));
+                return Ok(false);
+            }
             self.config.source_model = model.to_string();
             self.config_changed()?;
             return Ok(false);
         }
         if let Some(model) = id.strip_prefix("target:") {
+            if let Err(error) = crate::catalog::ensure_downloaded(&self.config, model) {
+                notify_error(&format!("Не удалось загрузить модель '{model}': {error}"));
+                return Ok(false);
+            }
             self.config.target_model = model.to_string();
             self.config_changed()?;
             return Ok(false);

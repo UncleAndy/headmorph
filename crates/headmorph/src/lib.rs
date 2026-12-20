@@ -3,6 +3,7 @@
 //! Configuration, PipeWire virtual nodes, cpal device discovery, the audio
 //! pipeline and the application state machine.
 
+pub mod catalog;
 pub mod config;
 pub mod devices;
 pub mod engine;

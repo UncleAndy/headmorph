@@ -3,6 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::mpsc::Sender;
+use std::time::Duration;
 
 use gtk::prelude::*;
 use gtk::{
@@ -71,8 +72,10 @@ fn set_dropdown_strings(dropdown: &DropDown, items: &[String], selected: Option<
 #[derive(Clone)]
 struct ModelPicker {
     container: GtkBox,
+    current_label: Label,
     search: SearchEntry,
     list: ListBox,
+    scroll: ScrolledWindow,
     all: Rc<RefCell<Vec<String>>>,
     filtered: Rc<RefCell<Vec<String>>>,
     current: Rc<RefCell<String>>,
@@ -91,13 +94,18 @@ impl ModelPicker {
             .child(&list)
             .build();
         scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        let current_label = Label::new(Some("Сейчас: не выбрана"));
+        current_label.set_xalign(0.0);
         let container = GtkBox::new(Orientation::Vertical, 4);
+        container.append(&current_label);
         container.append(&search);
         container.append(&scroll);
         let picker = Self {
             container,
+            current_label,
             search,
             list,
+            scroll,
             all: Rc::new(RefCell::new(Vec::new())),
             filtered: Rc::new(RefCell::new(Vec::new())),
             current: Rc::new(RefCell::new(String::new())),
@@ -151,6 +159,11 @@ impl ModelPicker {
             self.list.remove(&child);
         }
         let current = self.current.borrow().clone();
+        self.current_label.set_text(&if current.is_empty() {
+            "Сейчас: не выбрана".to_string()
+        } else {
+            format!("Сейчас: {current}")
+        });
         for name in self.filtered.borrow().iter() {
             let text = if *name == current {
                 format!("✓ {name}")
@@ -171,9 +184,51 @@ impl ModelPicker {
         if *self.all.borrow() == names && *self.current.borrow() == current {
             return;
         }
+        let current_changed = *self.current.borrow() != current;
         *self.all.borrow_mut() = names.to_vec();
         *self.current.borrow_mut() = current.to_string();
         self.rebuild();
+        if current_changed {
+            self.reveal_current();
+        }
+    }
+
+    fn reveal_current(&self) {
+        let Some(index) = selected_position(&self.filtered.borrow(), &self.current.borrow()) else {
+            return;
+        };
+        self.schedule_scroll(index);
+    }
+
+    fn clear_filter_and_reveal(&self) {
+        if !self.search.text().is_empty() {
+            self.search.set_text("");
+            self.rebuild();
+        }
+        self.reveal_current();
+    }
+
+    fn schedule_scroll(&self, index: usize) {
+        let list = self.list.clone();
+        let scroll = self.scroll.clone();
+        gtk::glib::timeout_add_local_once(Duration::from_millis(80), move || {
+            let Some(row) = list.row_at_index(index as i32) else {
+                return;
+            };
+            let Some(bounds) = row.compute_bounds(&list) else {
+                return;
+            };
+            let adjustment = scroll.vadjustment();
+            let page = adjustment.page_size();
+            if page <= 0.0 {
+                return;
+            }
+            let y = f64::from(bounds.y());
+            let height = f64::from(bounds.height());
+            let max = (adjustment.upper() - page).max(0.0);
+            let target = (y - (page - height) / 2.0).clamp(0.0, max);
+            adjustment.set_value(target);
+        });
     }
 }
 
@@ -348,8 +403,10 @@ impl SettingsWindow {
         })
     }
 
-    /// Shows and focuses the window.
+    /// Shows and focuses the window, revealing the currently selected models.
     pub fn present(&self) {
+        self.source.clear_filter_and_reveal();
+        self.target.clear_filter_and_reveal();
         self.window.present();
     }
 

@@ -255,12 +255,17 @@ fn build_menu(
             None,
         )],
     };
+    let selected_output = outputs.as_ref().ok().and_then(|list| {
+        list.iter()
+            .find(|(id, _)| id == &config.output)
+            .map(|(_, description)| description.as_str())
+    });
     let output_title = format!(
         "Выход: {}",
         if config.output.is_empty() {
             "не выбран"
         } else {
-            config.output.as_str()
+            selected_output.unwrap_or("выбранный выход недоступен")
         }
     );
     let output_submenu = Submenu::new(output_title, true);

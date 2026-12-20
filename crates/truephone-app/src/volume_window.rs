@@ -21,7 +21,8 @@ pub fn run_volume_window(node_id: u32, description: &str) -> AppResult<()> {
     app.connect_activate(move |app| {
         build_window(app, node_id, &description, initial);
     });
-    app.run();
+    // Do not pass our CLI flags to GTK's option parser.
+    app.run_with_args::<&str>(&["truephone-app"]);
     Ok(())
 }
 

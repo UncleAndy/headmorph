@@ -459,6 +459,7 @@ fn notify_info(message: &str) {
 }
 
 fn notify_error(message: &str) {
+    eprintln!("error: {message}");
     if let Err(error) = notify_rust::Notification::new()
         .summary("HeadMorph")
         .body(message)

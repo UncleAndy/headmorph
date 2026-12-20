@@ -46,14 +46,25 @@ fn make_dropdown() -> DropDown {
     DropDown::new(Some(StringList::new(&[])), Some(string_expression()))
 }
 
-fn set_dropdown_strings(dropdown: &DropDown, items: &[String], selected: usize) {
+fn selected_position(items: &[String], current: &str) -> Option<usize> {
+    items.iter().position(|name| name == current)
+}
+
+fn set_dropdown_strings(dropdown: &DropDown, items: &[String], selected: Option<usize>) {
     let refs: Vec<&str> = items.iter().map(String::as_str).collect();
     let list = StringList::new(&refs);
     dropdown.set_model(Some(&list));
-    if !items.is_empty() {
-        dropdown.set_selected(selected.min(items.len() - 1) as u32);
+    if items.is_empty() {
+        dropdown.set_sensitive(false);
+        return;
     }
-    dropdown.set_sensitive(!items.is_empty());
+    dropdown.set_sensitive(true);
+    // When the current value is hidden by the search filter, leave the
+    // dropdown unselected. Selecting the first filtered item as a default
+    // would make the row look chosen while clicking it changes nothing:
+    // its selected index is already 0 and no selected-notify is emitted.
+    let position = selected.map_or(u32::MAX, |index| index.min(items.len() - 1) as u32);
+    dropdown.set_selected(position);
 }
 
 #[derive(Clone)]
@@ -118,10 +129,7 @@ impl ModelPicker {
             .filter(|name| query.is_empty() || name.to_lowercase().contains(&query))
             .cloned()
             .collect();
-        let selected = items
-            .iter()
-            .position(|name| name == &*self.current.borrow())
-            .unwrap_or(0);
+        let selected = selected_position(&items, &self.current.borrow());
         self.updating.set(true);
         set_dropdown_strings(&self.dropdown, &items, selected);
         self.updating.set(false);
@@ -195,7 +203,7 @@ impl OutputPicker {
         {
             return;
         }
-        let index = ids.iter().position(|id| id == selected).unwrap_or(0);
+        let index = selected_position(&ids, selected);
         *self.ids.borrow_mut() = ids;
         *self.descriptions.borrow_mut() = descriptions.clone();
         *self.current.borrow_mut() = selected.to_string();
@@ -348,5 +356,28 @@ impl SettingsWindow {
         self.volume_label.set_text(&format!("{percent:.0}%"));
         self.volume_last.set(percent as u32);
         self.volume_updating.set(false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filtered_out_current_model_is_not_silently_selected_as_first_item() {
+        let names = vec!["Denon AH-D7200".to_string()];
+        assert_eq!(selected_position(&names, "Beyerdynamic DT 770 Pro"), None);
+    }
+
+    #[test]
+    fn current_model_keeps_its_index_when_present() {
+        let names = vec![
+            "Anker Soundcore Life Q30".to_string(),
+            "Beyerdynamic DT 770 Pro".to_string(),
+        ];
+        assert_eq!(
+            selected_position(&names, "Beyerdynamic DT 770 Pro"),
+            Some(1)
+        );
     }
 }

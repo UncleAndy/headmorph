@@ -118,6 +118,27 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: windows-x86_64-msvc
+      - name: vcpkg cache identity
+        id: vcpkg-id
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $vcpkgRoot = if ($env:VCPKG_INSTALLATION_ROOT) { $env:VCPKG_INSTALLATION_ROOT } else { "C:\vcpkg" }
+          $exe = Join-Path $vcpkgRoot "vcpkg.exe"
+          $hash = if (Test-Path $exe) {
+            (Get-FileHash $exe -Algorithm SHA256).Hash.Substring(0, 12).ToLower()
+          } else {
+            "missing"
+          }
+          "rev=$hash" >> $env:GITHUB_OUTPUT
+      - name: restore vcpkg GTK4 cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: C:\vcpkg\installed\x64-windows
+          key: vcpkg-gtk-x64-windows-${{ steps.vcpkg-id.outputs.rev }}
+          restore-keys: |
+            vcpkg-gtk-x64-windows-
       - name: GTK4 (vcpkg) and pkg-config
         shell: pwsh
         run: |
@@ -126,6 +147,12 @@ jobs:
           choco install pkgconfiglite -y --no-progress
           & "$vcpkgRoot\vcpkg.exe" install gtk:x64-windows --clean-after-build
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: save vcpkg GTK4 cache
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: C:\vcpkg\installed\x64-windows
+          key: vcpkg-gtk-x64-windows-${{ steps.vcpkg-id.outputs.rev }}
       - name: build
         shell: pwsh
         run: |

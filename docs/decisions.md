@@ -147,6 +147,10 @@
 - Ubuntu-раннеры иногда отдают 403 на источник `packages.microsoft.com`; перед `apt-get update` источник Microsoft удаляется в CI-шагах.
 - Первый прогон выявил также отсутствие компонентов `rustfmt`/`clippy` у закреплённого `dtolnay/rust-toolchain` 1.95.0 — они добавлены в `components`.
 
+## Кэш vcpkg для Windows CI
+
+- Шаг `windows` восстанавливает `C:\vcpkg\installed\x64-windows` из `actions/cache` и сохраняет его сразу после установки `gtk:x64-windows` (до сборки приложения), чтобы холодная компиляция GTK4 выполнялась только при новом `vcpkg.exe` или промахе кэша. Ключ — `vcpkg-gtk-x64-windows-<hash vcpkg.exe>`, с `restore-keys` для предыдущих версий.
+
 ## Открытые вопросы
 
 - `tray-icon` 0.28.0: feature `ksni` в крейте есть (default — `libappindicator`,

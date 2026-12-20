@@ -65,7 +65,7 @@ nix develop --command cargo build
 - `push` of a tag `v*` (or manual `workflow_dispatch`) checks that the tag equals the version in `Cargo.toml`;
 - `test` on Ubuntu 24.04 runs `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace --no-fail-fast`; перед `apt-get update` удаляется источник Microsoft (`packages.microsoft.com` иногда отдаёт 403 на раннерах);
 - `linux` builds `cargo build --release --locked -p headmorph` on Ubuntu 24.04 and packs `headmorph-<version>-x86_64-unknown-linux-gnu.tar.gz`;
-- `windows` installs `gtk:x64-windows` via vcpkg + `pkg-config-lite`, builds `x86_64-pc-windows-msvc`, packs `headmorph.exe` with `installed\x64-windows\bin\*.dll` and `headmorph-<version>-x86_64-pc-windows-msvc.zip`;
+- `windows` restores `C:\vcpkg\installed\x64-windows` from the Actions cache (`vcpkg-gtk-x64-windows-<hash of vcpkg.exe>`), installs `gtk:x64-windows` via vcpkg + `pkg-config-lite`, builds `x86_64-pc-windows-msvc`, saves the installed tree back to the cache immediately after the GTK4 step, and packs `headmorph.exe` with `installed\x64-windows\bin\*.dll` and `headmorph-<version>-x86_64-pc-windows-msvc.zip`; the first run with a new vcpkg builds GTK4, later runs restore the cache;
 - `macos` runs on `macos-26` (arm64), installs Homebrew `gtk4 pkg-config`, builds `aarch64-apple-darwin`, packs `headmorph-<version>-aarch64-apple-darwin.zip`;
 - `publish` gathers all archives, writes `SHA256SUMS`, creates/updates the GitHub release for the tag (or a draft on manual dispatch). Release notes are taken from `docs/release-notes/<version>.md` when present.
 

@@ -2,7 +2,7 @@
 
 TruePhone corrects the tonal balance of headphones on Linux. System audio goes through a virtual PipeWire sink, passes through a minimum-phase FIR correction (Denon AH-D7200 corrected towards Beyerdynamic DT 770 Pro in the MVP), and is played to an explicitly selected physical output.
 
-Status: stage 0-1 of the development plan are implemented - workspace, build environment, profile data model, offline minimum-phase FIR generation and WAV preview. The PipeWire backend, streaming DSP pipeline and tray application are stages 3-5 and are not implemented yet.
+Status: stages 0-2 of the development plan are implemented - workspace, build environment, profile data model, offline minimum-phase FIR generation and WAV preview, and a streaming FIR convolver with a fixed 256-sample latency and no allocations on the audio path. The PipeWire backend, application pipeline and tray application are stages 3-5 and are not implemented yet.
 
 ## Architecture (MVP)
 
@@ -27,7 +27,7 @@ cpal capture -> dsp-core FIR (2048 taps @ 48 kHz, min-phase) -> cpal playback
 
 | Path | Role |
 |---|---|
-| `crates/dsp-core` | FIR synthesis, magnitude response measurement, convolution |
+| `crates/dsp-core` | FIR synthesis, magnitude response measurement, offline and streaming convolution |
 | `crates/profile` | measurement CSV parsing, correction curve, profile model and validation |
 | `tools/profile-gen` | offline CLI: two CSV curves -> profile; WAV -> processed WAV |
 | `crates/truephone-app` | application binary (PipeWire backend, pipeline, tray); placeholder until stage 4 |

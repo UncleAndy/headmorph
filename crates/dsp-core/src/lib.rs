@@ -5,6 +5,8 @@
 
 pub mod convolution;
 pub mod fir;
+pub mod streaming;
 
 pub use convolution::convolve;
 pub use fir::{FirError, design_minimum_phase_fir, magnitude_response_db};
+pub use streaming::{DEFAULT_BLOCK_LEN, StreamingConvolver, StreamingError};

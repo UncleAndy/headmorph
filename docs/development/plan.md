@@ -4,7 +4,7 @@
 
 Работы ведутся вертикальными срезами: каждый этап заканчивается проверяемым артефактом, следующий этап опирается на предыдущий. Чужие проекты (`transono`, `cpal`) используются как зависимости и образец; их код не правим.
 
-Статус: этап 0 — выполнен; этап 1 — принят 2026-12-20 (Andy прослушал обработанный WAV на Denon AH-D7200: коррекция воспринимается довольно близкой к DT 770 Pro); этапы 2–6 не начаты.
+Статус: этапы 0–2 выполнены; этап 1 принят 2026-12-20 (Andy прослушал обработанный WAV на Denon AH-D7200: коррекция воспринимается довольно близкой к DT 770 Pro); этапы 3–6 не начаты.
 
 ## Этап 0. Каркас репозитория и среда сборки
 
@@ -12,7 +12,7 @@ Deliverables:
 - Cargo workspace: `crates/dsp-core`, `crates/profile`, `tools/profile-gen`, `crates/truephone-app`.
 - `flake.nix` с dev-shell: Rust toolchain, `pipewire`/`libspa`/`alsa-lib`, `pkg-config`; в shell работают `cargo test` и `cargo build`.
 - `LICENSE` (MIT), `README.md` (назначение, запуск, источники данных и их лицензии), `.gitignore` (уже есть, `tmp/` игнорируется).
-- Зависимости зафиксированы: `cpal` 0.18 с feature `pipewire` (PipeWire-хост), `pipewire` 0.10, `rustfft`, `serde`/`toml`, `hound` 3.5 (WAV-команда `profile-gen`), `tray-icon` (Linux-бэкенд `ksni` — проверить в этапе 5).
+- Зависимости зафиксированы: `cpal` 0.18 с feature `pipewire` (PipeWire-хост), `pipewire` 0.10, `rustfft`, `serde`/`toml`, `hound` 3.5 (WAV-команда `profile-gen`), `stats_alloc` 0.1 (dev, счётчик аллокаций в тесте аудио-пути), `tray-icon` (Linux-бэкенд `ksni` — проверить в этапе 5).
 
 Готово, когда: `nix develop --command cargo test` и `cargo build` проходят на NixOS из чистого каталога; в репозитории нет кода, который ещё не используется.
 

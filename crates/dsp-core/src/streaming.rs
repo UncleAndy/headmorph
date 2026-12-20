@@ -242,8 +242,19 @@ impl StreamingConvolver {
             }
             *slot = value;
         }
-        for (index, slot) in self.overlap.iter_mut().enumerate() {
-            *slot = self.work[self.block_len + index].re * self.fft_scale;
+        // The new overlap is the future output relative to the end of this
+        // block: the current block's convolution tail plus the old overlap
+        // shifted left by `block_len`. A 2048-tap FIR spans more than one
+        // 256-sample block, so overwriting without adding the shifted old
+        // overlap drops earlier blocks' tails (audible 256-sample-period clicks).
+        for index in 0..overlap_len {
+            let current = self.work[self.block_len + index].re * self.fft_scale;
+            let previous = if self.block_len + index < overlap_len {
+                self.overlap[self.block_len + index]
+            } else {
+                0.0
+            };
+            self.overlap[index] = current + previous;
         }
         self.pending_index = 0;
     }
@@ -425,6 +436,43 @@ mod tests {
             big_output.iter().all(|value| value.is_finite()),
             "large finite input overflowed to non-finite"
         );
+    }
+
+    #[test]
+    fn long_tail_from_earlier_blocks_survives_multiple_blocks() {
+        // A long FIR spreads one block's contribution over several 256-sample
+        // blocks. Overwriting the overlap without adding the shifted old overlap
+        // drops earlier blocks' tails and produces periodic boundary clicks.
+        let mut fir = vec![0.0; 2048];
+        fir[0] = 0.5;
+        fir[300] = 0.2;
+        fir[700] = 0.15;
+        fir[1_200] = 0.1;
+        let input: Vec<f32> = (0..24_000)
+            .map(|index| {
+                let t = index as f32 / 48_000.0;
+                0.25 * (std::f32::consts::TAU * 1_000.0 * t).sin()
+            })
+            .collect();
+        let mut convolver = StreamingConvolver::new(&fir).expect("convolver must build");
+        let mut streamed = Vec::with_capacity(input.len());
+        for chunk in input.chunks(1_024) {
+            let chunk_input = chunk.to_vec();
+            let mut chunk_output = chunk.to_vec();
+            convolver
+                .process(&chunk_input, &mut chunk_output)
+                .expect("process must succeed");
+            streamed.extend_from_slice(&chunk_output);
+        }
+        let input64: Vec<f64> = input.iter().map(|&sample| f64::from(sample)).collect();
+        let offline = convolve(&input64, &fir);
+        let latency = convolver.latency_samples();
+        let mut max_error = 0.0_f32;
+        for (offset, sample) in streamed[latency + 4_096..].iter().enumerate() {
+            let expected = offline[offset + 4_096] as f32;
+            max_error = max_error.max((sample - expected).abs());
+        }
+        assert!(max_error < 1.0e-5, "max error {max_error}");
     }
 
     #[test]

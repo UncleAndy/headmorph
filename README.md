@@ -38,7 +38,7 @@ cpal capture -> dsp-core FIR (2048 taps @ 48 kHz, min-phase) -> cpal playback
 ## Requirements
 
 - NixOS 26.05 with flakes enabled (the dev shell provides Rust, PipeWire, ALSA, pkg-config and clang).
-- For the future PipeWire stages: a running PipeWire session.
+- A running PipeWire session with WirePlumber.
 
 ## Build and test
 
@@ -46,6 +46,8 @@ cpal capture -> dsp-core FIR (2048 taps @ 48 kHz, min-phase) -> cpal playback
 nix develop --command cargo test
 nix develop --command cargo build
 ```
+
+The dev profile uses `opt-level = 1`: the streaming FIR convolution must finish well inside the PipeWire quantum, and a fully unoptimized debug build overran it and caused xruns/clicks. Use `--release` for playback when convenient.
 
 ## Offline profile generation and WAV preview
 

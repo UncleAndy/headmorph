@@ -30,3 +30,9 @@ unsafe_code = "deny"
 
 [workspace.lints.clippy]
 all = "warn"
+
+# The audio callbacks do 2048-tap FFT convolution; unoptimized debug builds take
+# ~10 ms per 1024-frame quantum (budget 21.3 ms at 48 kHz) and cause PipeWire
+# xruns/clicks. opt-level 1 brings that to ~0.3 ms; --release is faster still.
+[profile.dev]
+opt-level = 1

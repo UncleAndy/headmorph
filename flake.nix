@@ -1,0 +1,46 @@
+{
+  description = "TruePhone development environment";
+
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    flake-utils.url = "github:numtide/flake-utils";
+  };
+
+  outputs = { self, nixpkgs, flake-utils }:
+    flake-utils.lib.eachSystem [ "x86_64-linux" "aarch64-linux" ] (system:
+      let
+        pkgs = import nixpkgs { inherit system; };
+
+        pkgConfigPath = pkgs.lib.makeSearchPath "lib/pkgconfig" [
+          pkgs.pipewire.dev
+          pkgs.alsa-lib.dev
+        ];
+      in {
+        devShells.default = pkgs.mkShell {
+          name = "truephone-dev";
+
+          nativeBuildInputs = with pkgs; [
+            pkg-config
+            clang
+            rustc
+            cargo
+            rustfmt
+            clippy
+          ];
+
+          buildInputs = with pkgs; [
+            glibc.dev
+            alsa-lib
+            pipewire
+          ];
+
+          PKG_CONFIG_PATH = pkgConfigPath;
+          BINDGEN_EXTRA_CLANG_ARGS = "-isystem ${pkgs.glibc.dev}/include";
+          LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
+          LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [
+            pkgs.alsa-lib
+            pkgs.pipewire
+          ];
+        };
+      });
+}

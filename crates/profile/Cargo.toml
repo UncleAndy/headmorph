@@ -1,0 +1,16 @@
+[package]
+name = "profile"
+description = "TruePhone profile format, measurement curves and provenance"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+serde.workspace = true
+toml.workspace = true
+
+[lints]
+workspace = true

@@ -10,7 +10,7 @@ Deliverables:
 - Cargo workspace: `crates/dsp-core`, `crates/profile`, `tools/profile-gen`, `crates/truephone-app`.
 - `flake.nix` с dev-shell: Rust toolchain, `pipewire`/`libspa`/`alsa-lib`, `pkg-config`; в shell работают `cargo test` и `cargo build`.
 - `LICENSE` (MIT), `README.md` (назначение, запуск, источники данных и их лицензии), `.gitignore` (уже есть, `tmp/` игнорируется).
-- Зависимости зафиксированы: `cpal` 0.18 с feature `pipewire` (PipeWire-хост), `pipewire` 0.10, `rustfft`, `serde`/`toml`, `tray-icon` (Linux-бэкенд `ksni` — проверить в этапе 5).
+- Зависимости зафиксированы: `cpal` 0.18 с feature `pipewire` (PipeWire-хост), `pipewire` 0.10, `rustfft`, `serde`/`toml`, `hound` 3.5 (WAV-команда `profile-gen`), `tray-icon` (Linux-бэкенд `ksni` — проверить в этапе 5).
 
 Готово, когда: `nix develop --command cargo test` и `cargo build` проходят на NixOS из чистого каталога; в репозитории нет кода, который ещё не используется.
 

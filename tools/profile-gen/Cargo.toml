@@ -1,0 +1,21 @@
+[package]
+name = "profile-gen"
+description = "Offline TruePhone profile generator and WAV preview tool"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "profile-gen"
+path = "src/main.rs"
+
+[dependencies]
+dsp-core = { path = "../../crates/dsp-core" }
+profile = { path = "../../crates/profile" }
+hound.workspace = true
+
+[lints]
+workspace = true

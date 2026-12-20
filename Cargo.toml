@@ -1,0 +1,32 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/dsp-core",
+    "crates/profile",
+    "crates/truephone-app",
+    "tools/profile-gen",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+authors = ["Andrey Velikoredchanin"]
+license = "MIT"
+repository = "https://github.com/UncleAndy/truephone"
+
+[workspace.dependencies]
+rustfft = "6.4"
+serde = { version = "1.0", features = ["derive"] }
+toml = "1.2"
+hound = "3.5"
+
+# Pinned for the later stages; nothing references them yet.
+cpal = { version = "0.18", features = ["pipewire"] }
+pipewire = "0.10"
+tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = "warn"

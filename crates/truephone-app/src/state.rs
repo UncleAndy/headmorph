@@ -71,6 +71,7 @@ impl StateMachine {
         let next = match (&self.state, &event) {
             (AppState::Idle, StateEvent::Start) => AppState::Running,
             (AppState::Idle, StateEvent::StartFailed(reason)) => AppState::Error(reason.clone()),
+            (AppState::Idle, StateEvent::OutputLost(reason)) => AppState::Error(reason.clone()),
             (AppState::Running, StateEvent::Stop) => AppState::Idle,
             (AppState::Running, StateEvent::OutputLost(reason)) => AppState::Error(reason.clone()),
             (AppState::Error(_), StateEvent::OutputSelected) => AppState::Idle,
@@ -146,6 +147,17 @@ mod tests {
     }
 
     #[test]
+    fn output_loss_while_idle_passthrough_enters_error() {
+        let mut machine = StateMachine::new();
+        assert!(matches!(
+            machine
+                .apply(StateEvent::OutputLost("lost".to_string()))
+                .expect("output loss must succeed"),
+            AppState::Error(message) if message == "lost"
+        ));
+    }
+
+    #[test]
     fn start_failure_enters_error_from_idle() {
         let mut machine = StateMachine::new();
         assert_eq!(
@@ -167,11 +179,6 @@ mod tests {
     fn invalid_transitions_leave_state_unchanged() {
         let mut machine = StateMachine::new();
         assert!(machine.apply(StateEvent::Stop).is_err());
-        assert!(
-            machine
-                .apply(StateEvent::OutputLost("x".to_string()))
-                .is_err()
-        );
         assert!(machine.apply(StateEvent::OutputSelected).is_err());
         assert_eq!(machine.state(), &AppState::Idle);
 

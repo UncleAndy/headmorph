@@ -178,6 +178,7 @@ pub struct Engine {
     output_description: String,
     latency_samples: usize,
     saved_output: Option<(String, f32)>,
+    bypass: Arc<AtomicBool>,
 }
 
 impl Engine {
@@ -200,9 +201,13 @@ impl Engine {
             output_description: String::new(),
             latency_samples: 0,
             saved_output: None,
+            bypass: Arc::new(AtomicBool::new(true)),
         };
         if let Err(error) = engine.remember_output_volume(config) {
             eprintln!("warning: failed to remember output volume: {error}");
+        }
+        if let Err(error) = engine.start_passthrough(config) {
+            eprintln!("warning: failed to start passthrough: {error}");
         }
         Ok(engine)
     }
@@ -270,16 +275,46 @@ impl Engine {
         Ok(())
     }
 
-    /// Validates the profile and output, then starts capture/playback on the existing virtual nodes.
+    /// Enables correction on the selected physical output (state must be Idle).
     pub fn start(&mut self, config: &AppConfig, profile: &profile::Profile) -> AppResult<()> {
         config.validate_for_run()?;
-        if profile.sample_rate_hz != SAMPLE_RATE_HZ {
+        if !matches!(self.state.state(), AppState::Idle) {
+            return Err(AppError::new("cannot start correction outside idle state"));
+        }
+        self.bypass.store(false, Ordering::Relaxed);
+        self.build_streams(config, Some(profile))?;
+        self.state
+            .apply(StateEvent::Start)
+            .map_err(|error| AppError::new(error.to_string()))?;
+        Ok(())
+    }
+
+    /// Starts or restarts unprocessed passthrough on the selected physical output.
+    pub fn start_passthrough(&mut self, config: &AppConfig) -> AppResult<()> {
+        if !matches!(self.state.state(), AppState::Idle) {
+            return Err(AppError::new("cannot start passthrough outside idle state"));
+        }
+        if config.output.trim().is_empty() {
+            return Ok(());
+        }
+        self.bypass.store(true, Ordering::Relaxed);
+        self.build_streams(config, None)
+    }
+
+    fn build_streams(
+        &mut self,
+        config: &AppConfig,
+        profile: Option<&profile::Profile>,
+    ) -> AppResult<()> {
+        if let Some(profile) = profile
+            && profile.sample_rate_hz != SAMPLE_RATE_HZ
+        {
             return Err(AppError::new(format!(
                 "profile sample rate {} Hz is not {SAMPLE_RATE_HZ} Hz",
                 profile.sample_rate_hz
             )));
         }
-
+        self.stop_streams();
         let registry_nodes = self.nodes.collect_nodes()?;
         let entries = enumerate_devices(&self._host, &registry_nodes)?;
 
@@ -325,8 +360,14 @@ impl Engine {
         let input_config = select_config(&source_entry.device, true, SAMPLE_RATE_HZ)?;
         let output_config = select_config(&output_entry.device, false, SAMPLE_RATE_HZ)?;
 
-        let processor =
-            StereoProcessor::new(&profile.filter.coefficients, profile.filter.preamp_db)?;
+        let processor = match profile {
+            Some(profile) => StereoProcessor::with_bypass(
+                &profile.filter.coefficients,
+                profile.filter.preamp_db,
+                self.bypass.clone(),
+            )?,
+            None => StereoProcessor::with_bypass(&[1.0], 0.0, self.bypass.clone())?,
+        };
         let latency_samples = processor.latency_samples();
         let ring = Arc::new(SampleRing::new(RING_CAPACITY_SAMPLES)?);
         let shared = Arc::new(SharedState::new());
@@ -402,9 +443,6 @@ impl Engine {
             )));
         }
 
-        self.state
-            .apply(StateEvent::Start)
-            .map_err(|error| AppError::new(error.to_string()))?;
         self.input_stream = Some(input_stream);
         self.output_stream = Some(output_stream);
         self.shared = shared;
@@ -488,9 +526,9 @@ impl Engine {
         self.input_stream.take();
     }
 
-    /// Stops playback and returns the state machine to idle.
+    /// Turns correction off while keeping audio passthrough running.
     pub fn stop(&mut self) {
-        self.stop_streams();
+        self.bypass.store(true, Ordering::Relaxed);
         if matches!(self.state.state(), AppState::Running) {
             let _ = self.state.apply(StateEvent::Stop);
         }
@@ -499,9 +537,14 @@ impl Engine {
     /// Stops playback after a failure and moves the state machine to error.
     pub fn stop_with_error(&mut self, reason: &str) {
         self.stop_streams();
-        if matches!(self.state.state(), AppState::Running) {
+        if matches!(self.state.state(), AppState::Running | AppState::Idle) {
             let _ = self.state.apply(StateEvent::OutputLost(reason.to_string()));
         }
+    }
+
+    /// True while capture/playback streams are running (corrected or passthrough).
+    pub fn is_streaming(&self) -> bool {
+        self.input_stream.is_some() && self.output_stream.is_some()
     }
 
     /// Moves the state machine from error back to idle after the user changed a selection.

@@ -1,3 +1,6 @@
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use dsp_core::StreamingConvolver;
 
 use crate::error::{AppError, AppResult};
@@ -10,6 +13,8 @@ pub struct StereoProcessor {
     left: StreamingConvolver,
     right: StreamingConvolver,
     preamp_gain: f32,
+    bypass: Option<Arc<AtomicBool>>,
+    bypassed: bool,
 }
 
 impl StereoProcessor {
@@ -27,7 +32,20 @@ impl StereoProcessor {
             left,
             right,
             preamp_gain,
+            bypass: None,
+            bypassed: false,
         })
+    }
+
+    /// Creates a processor whose convolution can be bypassed at runtime.
+    pub fn with_bypass(
+        coefficients: &[f64],
+        preamp_db: f64,
+        bypass: Arc<AtomicBool>,
+    ) -> AppResult<Self> {
+        let mut processor = Self::new(coefficients, preamp_db)?;
+        processor.bypass = Some(bypass);
+        Ok(processor)
     }
 
     /// Processing latency of the filter in frames.
@@ -45,6 +63,24 @@ impl StereoProcessor {
     pub fn process_in_place(&mut self, buffer: &mut [f32]) -> AppResult<()> {
         if !buffer.len().is_multiple_of(2) {
             return Err(AppError::new("stereo buffer length must be even"));
+        }
+        let bypassed = self
+            .bypass
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Relaxed));
+        if bypassed {
+            if !self.bypassed {
+                self.left.reset();
+                self.right.reset();
+                self.bypassed = true;
+            }
+            // Unprocessed passthrough: leave the input samples untouched.
+            return Ok(());
+        }
+        if self.bypassed {
+            self.left.reset();
+            self.right.reset();
+            self.bypassed = false;
         }
         for frame in buffer.chunks_exact_mut(2) {
             let left = self.left.process_sample(frame[0]);
@@ -172,6 +208,25 @@ mod tests {
             .process_in_place(&mut direct)
             .expect("processing must succeed");
         assert_eq!(streamed, direct);
+    }
+
+    #[test]
+    fn bypass_passes_input_unchanged() {
+        let bypass = Arc::new(AtomicBool::new(true));
+        let mut processor =
+            StereoProcessor::with_bypass(&FIR, PREAMP_DB, bypass.clone()).expect("processor");
+        let input = stereo_input(512);
+        let mut output = input.clone();
+        processor
+            .process_in_place(&mut output)
+            .expect("processing must succeed");
+        assert_eq!(output, input);
+        bypass.store(false, Ordering::Relaxed);
+        let mut corrected = input.clone();
+        processor
+            .process_in_place(&mut corrected)
+            .expect("processing must succeed");
+        assert_ne!(corrected, input);
     }
 
     #[test]

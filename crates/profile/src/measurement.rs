@@ -322,6 +322,41 @@ mod tests {
     }
 
     #[test]
+    fn correction_direction_is_target_minus_source() {
+        let source = measurement(
+            &[20.0, 500.0, 1_000.0, 4_000.0, 8_000.0, 12_000.0, 20_000.0],
+            &[0.0, 0.0, 6.0, 6.0, 6.0, 0.0, 0.0],
+        );
+        let target = measurement(&[20.0, 20_000.0], &[0.0, 0.0]);
+        let curve = correction_curve(&source, &target);
+        let index = curve
+            .frequencies_hz
+            .iter()
+            .enumerate()
+            .min_by(|a, b| {
+                (a.1 - 4_000.0)
+                    .abs()
+                    .partial_cmp(&(b.1 - 4_000.0).abs())
+                    .expect("finite frequencies")
+            })
+            .map(|(index, _)| index)
+            .expect("grid is not empty");
+        // Source has a +6 dB bump at 4 kHz and target is flat: the filter
+        // must cut 4 kHz, and the reverse pair must boost it.
+        assert!(
+            curve.gain_db[index] < -4.0,
+            "source bump must be attenuated, got {}",
+            curve.gain_db[index]
+        );
+        let reverse = correction_curve(&target, &source);
+        assert!(
+            reverse.gain_db[index] > 4.0,
+            "target bump must be boosted, got {}",
+            reverse.gain_db[index]
+        );
+    }
+
+    #[test]
     fn clamps_large_gains_and_derives_the_preamp() {
         let source = measurement(&[20.0, 20_000.0], &[0.0, 0.0]);
         let target = measurement(&[20.0, 20_000.0], &[30.0, 30.0]);

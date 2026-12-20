@@ -64,7 +64,7 @@ pub fn run_tray(config_path: PathBuf) -> AppResult<()> {
                 return Ok(());
             }
         }
-        if matches!(app.engine.state(), AppState::Running) {
+        if app.engine.is_streaming() {
             if app.last_output_check.elapsed() >= Duration::from_millis(250) {
                 app.last_output_check = Instant::now();
                 if let Some(reason) = app.engine.check_output() {
@@ -73,7 +73,9 @@ pub fn run_tray(config_path: PathBuf) -> AppResult<()> {
                     app.fail(&reason)?;
                 }
             }
-            if app.last_stats.elapsed() >= Duration::from_secs(5) {
+            if matches!(app.engine.state(), AppState::Running)
+                && app.last_stats.elapsed() >= Duration::from_secs(5)
+            {
                 app.last_stats = Instant::now();
                 let stats = app.engine.stats();
                 println!(
@@ -132,33 +134,45 @@ impl TrayApp {
                     eprintln!("warning: failed to restore output volume: {error}");
                 }
                 self.config.output = output.to_string();
-                self.config_changed()?;
                 if let Err(error) = self.engine.remember_output_volume(&self.config) {
                     eprintln!("warning: failed to remember output volume: {error}");
                 }
+                self.config_changed(true)?;
             }
             return Ok(false);
         }
         if let Some(model) = id.strip_prefix("source:") {
             self.config.source_model = model.to_string();
-            self.config_changed()?;
+            self.config_changed(false)?;
             return Ok(false);
         }
         if let Some(model) = id.strip_prefix("target:") {
             self.config.target_model = model.to_string();
-            self.config_changed()?;
+            self.config_changed(false)?;
             return Ok(false);
         }
         Ok(false)
     }
 
-    fn config_changed(&mut self) -> AppResult<()> {
-        if matches!(self.engine.state(), AppState::Running) {
+    fn config_changed(&mut self, output_changed: bool) -> AppResult<()> {
+        let was_running = matches!(self.engine.state(), AppState::Running);
+        if was_running {
             self.engine.stop();
         }
         self.engine.clear_error();
         if let Err(error) = self.config.save(&self.config_path) {
             notify_error(&format!("Не удалось сохранить настройки: {error}"));
+        }
+        if was_running {
+            self.start_playback()?;
+        } else if (output_changed || !self.engine.is_streaming())
+            && let Err(error) = self.engine.start_passthrough(&self.config)
+        {
+            let reason = error.to_string();
+            self.engine.record_start_failure(&reason);
+            notify_error(&format!(
+                "Не удалось запустить звук без коррекции: {reason}"
+            ));
         }
         self.refresh()
     }
@@ -176,7 +190,9 @@ impl TrayApp {
         match result {
             Ok(()) => {
                 println!(
-                    "TruePhone running: capture from virtual source, output to \"{}\" ({})",
+                    "TruePhone correction: {} -> {}; output \"{}\" ({})",
+                    self.config.source_model,
+                    self.config.target_model,
                     self.engine.output_description(),
                     self.engine.output_id()
                 );
@@ -227,8 +243,8 @@ fn build_menu(
 ) -> AppResult<Menu> {
     let menu = Menu::new();
     let status = match engine.state() {
-        AppState::Idle => "Состояние: остановлено".to_string(),
-        AppState::Running => "Состояние: работает".to_string(),
+        AppState::Idle => "Состояние: коррекция остановлена (звук без обработки)".to_string(),
+        AppState::Running => "Состояние: коррекция работает".to_string(),
         AppState::Error(message) => format!("Ошибка: {message}"),
     };
     let status_item = MenuItem::with_id("status", status, false, None);
@@ -363,8 +379,8 @@ fn model_submenu(
 
 fn tooltip_for(state: &AppState) -> String {
     match state {
-        AppState::Idle => "TruePhone: остановлено".to_string(),
-        AppState::Running => "TruePhone: работает".to_string(),
+        AppState::Idle => "TruePhone: коррекция остановлена (звук без обработки)".to_string(),
+        AppState::Running => "TruePhone: коррекция работает".to_string(),
         AppState::Error(message) => format!("TruePhone: ошибка — {message}"),
     }
 }

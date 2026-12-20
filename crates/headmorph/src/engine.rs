@@ -244,6 +244,35 @@ impl Engine {
         Ok(())
     }
 
+    /// Current linear volume of a physical output (`None` when it is not present).
+    pub fn output_volume(&self, output_id: &str) -> AppResult<Option<f32>> {
+        let Some(node_id) = self.output_node_id(output_id)? else {
+            return Ok(None);
+        };
+        let output = self.wpctl(&["get-volume".to_string(), node_id.to_string()])?;
+        Ok(Some(crate::volume::parse_wpctl_volume(&output)?))
+    }
+
+    /// Sets the physical output volume from the settings window (0.0..=1.0).
+    pub fn set_output_volume(&self, output_id: &str, volume: f32) -> AppResult<()> {
+        if !volume.is_finite() || !(0.0..=1.0).contains(&volume) {
+            return Err(AppError::new(format!(
+                "output volume {volume} is outside 0.0..=1.0"
+            )));
+        }
+        let Some(node_id) = self.output_node_id(output_id)? else {
+            return Err(AppError::new(format!(
+                "selected physical output '{output_id}' is not available"
+            )));
+        };
+        self.wpctl(&[
+            "set-volume".to_string(),
+            node_id.to_string(),
+            format!("{volume:.4}"),
+        ])?;
+        Ok(())
+    }
+
     /// Restores the remembered volume to the physical output (idempotent, exit only).
     pub fn restore_output_volume(&mut self) -> AppResult<()> {
         let Some((output_name, volume)) = self.saved_output.take() else {

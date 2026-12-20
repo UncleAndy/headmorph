@@ -1,23 +1,54 @@
-//! Stage 5 tray GUI: Start/Stop, output/model selection, state icon and notifications.
+//! Tray GUI: Start/Stop, unified settings window, state icon and notifications.
 
 use std::path::PathBuf;
-use std::process::Child;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
-use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
+use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 use crate::config::AppConfig;
 use crate::engine::Engine;
 use crate::error::{AppError, AppResult};
 use crate::models::{model_names, resolve_profile};
+use crate::settings_window::{SettingsEvent, SettingsWindow};
 use crate::state::AppState;
 
 const MENU_ID_START_STOP: &str = "start-stop";
-const MENU_ID_VOLUME: &str = "volume-window";
+const MENU_ID_SETTINGS: &str = "settings";
 const MENU_ID_QUIT: &str = "quit";
+
+struct TrayMenu {
+    status: MenuItem,
+    start_stop: MenuItem,
+    status_text: String,
+    start_label: String,
+}
+
+impl TrayMenu {
+    fn update_state(&mut self, state: &AppState) {
+        let status = match state {
+            AppState::Idle => "Состояние: коррекция остановлена (звук без обработки)".to_string(),
+            AppState::Running => "Состояние: коррекция работает".to_string(),
+            AppState::Error(message) => format!("Ошибка: {message}"),
+        };
+        if status != self.status_text {
+            self.status.set_text(&status);
+            self.status_text = status;
+        }
+        let start_label = if matches!(state, AppState::Running) {
+            "Остановить"
+        } else {
+            "Запустить"
+        };
+        if start_label != self.start_label {
+            self.start_stop.set_text(start_label);
+            self.start_label = start_label.to_string();
+        }
+    }
+}
 
 struct TrayApp {
     config_path: PathBuf,
@@ -26,21 +57,21 @@ struct TrayApp {
     tray: TrayIcon,
     menu: TrayMenu,
     last_state_key: String,
+    settings: Option<SettingsWindow>,
+    settings_tx: Sender<SettingsEvent>,
+    settings_rx: Receiver<SettingsEvent>,
     last_output_check: Instant,
     last_menu_refresh: Instant,
     last_stats: Instant,
     last_resume_check: Instant,
     pending_resume: Option<bool>,
-    volume_window: Option<Child>,
 }
 
 /// Runs the tray application until the user chooses Quit.
 pub fn run_tray(config_path: PathBuf) -> AppResult<()> {
     let config = AppConfig::load_or_default(&config_path)?;
     let engine = Engine::new(&config)?;
-    let models = model_names(&config);
-    let outputs = engine.available_outputs();
-    let (menu, tray_menu) = build_menu(&engine, &config, &models, &outputs)?;
+    let (menu, tray_menu) = build_menu(&engine)?;
     let last_state_key = format!("{:?}", engine.state());
     let tray = TrayIconBuilder::new()
         .with_tooltip(tooltip_for(engine.state()))
@@ -48,6 +79,7 @@ pub fn run_tray(config_path: PathBuf) -> AppResult<()> {
         .with_menu(Box::new(menu))
         .build()
         .map_err(|error| AppError::new(format!("failed to create tray icon: {error}")))?;
+    let (settings_tx, settings_rx) = channel();
     let mut app = TrayApp {
         config_path,
         config,
@@ -55,14 +87,15 @@ pub fn run_tray(config_path: PathBuf) -> AppResult<()> {
         tray,
         menu: tray_menu,
         last_state_key,
+        settings: None,
+        settings_tx,
+        settings_rx,
         last_output_check: Instant::now(),
         last_menu_refresh: Instant::now(),
         last_stats: Instant::now(),
         last_resume_check: Instant::now(),
         pending_resume: None,
-        volume_window: None,
     };
-    app.refresh()?;
 
     let receiver = MenuEvent::receiver();
     let terminate = Arc::new(AtomicBool::new(false));
@@ -70,11 +103,21 @@ pub fn run_tray(config_path: PathBuf) -> AppResult<()> {
     let _ = signal_hook::flag::register(signal_hook::consts::SIGTERM, terminate.clone());
     loop {
         if terminate.load(Ordering::Relaxed) {
-            app.close_volume_window();
             app.engine.restore_output_volume()?;
             return Ok(());
         }
+        if app.settings.is_some() {
+            let context = gtk4::glib::MainContext::default();
+            for _ in 0..64 {
+                if !context.iteration(false) {
+                    break;
+                }
+            }
+        }
         app.engine.pump(Duration::from_millis(20));
+        while let Ok(event) = app.settings_rx.try_recv() {
+            app.handle_settings_event(event)?;
+        }
         while let Ok(event) = receiver.try_recv() {
             if app.handle_menu_event(event.id.0.as_str())? {
                 return Ok(());
@@ -119,16 +162,7 @@ pub fn run_tray(config_path: PathBuf) -> AppResult<()> {
 
 impl TrayApp {
     fn refresh(&mut self) -> AppResult<()> {
-        let models = model_names(&self.config);
-        let outputs = self.engine.available_outputs();
         self.menu.update_state(self.engine.state());
-        if let Ok((_, names)) = &models {
-            self.menu
-                .update_models(names, &self.config.source_model, &self.config.target_model)?;
-        }
-        if let Ok(list) = &outputs {
-            self.menu.update_outputs(list, &self.config.output)?;
-        }
         let state_key = format!("{:?}", self.engine.state());
         if state_key != self.last_state_key {
             self.tray
@@ -139,18 +173,45 @@ impl TrayApp {
                 .map_err(|error| AppError::new(format!("failed to set tray tooltip: {error}")))?;
             self.last_state_key = state_key;
         }
+        self.sync_settings()
+    }
+
+    fn sync_settings(&mut self) -> AppResult<()> {
+        if self.settings.is_none() {
+            return Ok(());
+        }
+        let models = model_names(&self.config);
+        let outputs = self.engine.available_outputs();
+        if let (Ok((_, names)), Ok(list)) = (&models, &outputs)
+            && let Some(settings) = &self.settings
+        {
+            settings.sync(self.engine.state(), list, &self.config, names);
+        }
+        Ok(())
+    }
+
+    fn open_settings(&mut self) -> AppResult<()> {
+        if self.settings.is_none() {
+            self.settings = Some(SettingsWindow::new(self.settings_tx.clone())?);
+        }
+        self.sync_settings()?;
+        if let Some(settings) = &self.settings {
+            if let Some(volume) = self.engine.output_volume(&self.config.output)? {
+                settings.set_volume(volume);
+            }
+            settings.present();
+        }
         Ok(())
     }
 
     fn handle_menu_event(&mut self, id: &str) -> AppResult<bool> {
         if id == MENU_ID_QUIT {
-            self.close_volume_window();
             self.engine.restore_output_volume()?;
             return Ok(true);
         }
-        if id == MENU_ID_VOLUME {
-            if let Err(error) = self.open_volume_window() {
-                notify_error(&format!("Не удалось открыть окно громкости: {error}"));
+        if id == MENU_ID_SETTINGS {
+            if let Err(error) = self.open_settings() {
+                notify_error(&format!("Не удалось открыть настройки: {error}"));
             }
             return Ok(false);
         }
@@ -164,35 +225,57 @@ impl TrayApp {
             }
             return Ok(false);
         }
-        if let Some(output) = id.strip_prefix("output:") {
-            if self.config.output != output {
-                self.config.output = output.to_string();
-                if let Err(error) = self.engine.remember_output_volume(&self.config) {
-                    eprintln!("warning: failed to remember output volume: {error}");
-                }
-                self.config_changed()?;
-            }
-            return Ok(false);
-        }
-        if let Some(model) = id.strip_prefix("source:") {
-            if let Err(error) = crate::catalog::ensure_downloaded(&self.config, model) {
-                notify_error(&format!("Не удалось загрузить модель '{model}': {error}"));
-                return Ok(false);
-            }
-            self.config.source_model = model.to_string();
-            self.config_changed()?;
-            return Ok(false);
-        }
-        if let Some(model) = id.strip_prefix("target:") {
-            if let Err(error) = crate::catalog::ensure_downloaded(&self.config, model) {
-                notify_error(&format!("Не удалось загрузить модель '{model}': {error}"));
-                return Ok(false);
-            }
-            self.config.target_model = model.to_string();
-            self.config_changed()?;
-            return Ok(false);
-        }
         Ok(false)
+    }
+
+    fn handle_settings_event(&mut self, event: SettingsEvent) -> AppResult<()> {
+        match event {
+            SettingsEvent::OutputSelected(output) => {
+                if self.config.output != output {
+                    self.config.output = output;
+                    if let Err(error) = self.engine.remember_output_volume(&self.config) {
+                        eprintln!("warning: failed to remember output volume: {error}");
+                    }
+                    self.config_changed()?;
+                    if let Some(settings) = &self.settings
+                        && let Some(volume) = self.engine.output_volume(&self.config.output)?
+                    {
+                        settings.set_volume(volume);
+                    }
+                }
+            }
+            SettingsEvent::VolumeChanged(percent) => {
+                let volume = percent.clamp(0.0, 100.0) / 100.0;
+                if let Err(error) = self.engine.set_output_volume(&self.config.output, volume) {
+                    eprintln!("warning: failed to set output volume: {error}");
+                }
+            }
+            SettingsEvent::SourceSelected(model) => self.select_model(model, true)?,
+            SettingsEvent::TargetSelected(model) => self.select_model(model, false)?,
+        }
+        Ok(())
+    }
+
+    fn select_model(&mut self, model: String, source: bool) -> AppResult<()> {
+        let same = if source {
+            self.config.source_model == model
+        } else {
+            self.config.target_model == model
+        };
+        if same {
+            return Ok(());
+        }
+        if let Err(error) = crate::catalog::ensure_downloaded(&self.config, &model) {
+            notify_error(&format!("Не удалось загрузить модель '{model}': {error}"));
+            self.sync_settings()?;
+            return Ok(());
+        }
+        if source {
+            self.config.source_model = model;
+        } else {
+            self.config.target_model = model;
+        }
+        self.config_changed()
     }
 
     fn config_changed(&mut self) -> AppResult<()> {
@@ -248,49 +331,6 @@ impl TrayApp {
         Ok(())
     }
 
-    fn close_volume_window(&mut self) {
-        if let Some(mut child) = self.volume_window.take() {
-            if child.try_wait().ok().flatten().is_none() {
-                let _ = child.kill();
-            }
-            let _ = child.wait();
-        }
-    }
-
-    fn open_volume_window(&mut self) -> AppResult<()> {
-        if let Some(child) = self.volume_window.as_mut() {
-            if child.try_wait().ok().flatten().is_none() {
-                return Ok(());
-            }
-            self.volume_window = None;
-        }
-        let Some(node_id) = self.engine.output_node_id(&self.config.output)? else {
-            return Err(AppError::new(format!(
-                "selected physical output '{}' is not available",
-                self.config.output
-            )));
-        };
-        let description = self
-            .engine
-            .available_outputs()?
-            .into_iter()
-            .find(|(id, _)| id == &self.config.output)
-            .map(|(_, description)| description)
-            .unwrap_or_else(|| self.config.output.clone());
-        let executable = std::env::current_exe()
-            .map_err(|error| AppError::new(format!("failed to resolve executable: {error}")))?;
-        let child = std::process::Command::new(executable)
-            .arg("volume-window")
-            .arg("--node-id")
-            .arg(node_id.to_string())
-            .arg("--description")
-            .arg(description)
-            .spawn()
-            .map_err(|error| AppError::new(format!("failed to open volume window: {error}")))?;
-        self.volume_window = Some(child);
-        Ok(())
-    }
-
     fn fail(&mut self, reason: &str, resumable: bool) -> AppResult<()> {
         let was_running = matches!(self.engine.state(), AppState::Running);
         self.engine.stop_with_error(reason);
@@ -338,215 +378,31 @@ impl TrayApp {
     }
 }
 
-struct TrayMenu {
-    status: MenuItem,
-    start_stop: MenuItem,
-    output_submenu: Submenu,
-    outputs: Vec<(String, CheckMenuItem)>,
-    source_submenu: Submenu,
-    target_submenu: Submenu,
-    source_items: Vec<(String, CheckMenuItem)>,
-    target_items: Vec<(String, CheckMenuItem)>,
-    status_text: String,
-    start_label: String,
-    output_title: String,
-    source_title: String,
-    target_title: String,
-}
-
-impl TrayMenu {
-    fn update_state(&mut self, state: &AppState) {
-        let status = match state {
-            AppState::Idle => "Состояние: коррекция остановлена (звук без обработки)".to_string(),
-            AppState::Running => "Состояние: коррекция работает".to_string(),
-            AppState::Error(message) => format!("Ошибка: {message}"),
-        };
-        if status != self.status_text {
-            self.status.set_text(&status);
-            self.status_text = status;
-        }
-        let start_label = if matches!(state, AppState::Running) {
-            "Остановить"
-        } else {
-            "Запустить"
-        };
-        if start_label != self.start_label {
-            self.start_stop.set_text(start_label);
-            self.start_label = start_label.to_string();
-        }
-    }
-
-    fn update_models(&mut self, names: &[String], source: &str, target: &str) -> AppResult<()> {
-        let source_title = model_title("Наушники", source);
-        if source_title != self.source_title {
-            self.source_submenu.set_text(&source_title);
-            self.source_title = source_title;
-        }
-        let target_title = model_title("Целевой звук", target);
-        if target_title != self.target_title {
-            self.target_submenu.set_text(&target_title);
-            self.target_title = target_title;
-        }
-        for name in names {
-            if !self
-                .source_items
-                .iter()
-                .any(|(existing, _)| existing == name)
-            {
-                let item = CheckMenuItem::with_id(
-                    format!("source:{name}"),
-                    name,
-                    true,
-                    name == source,
-                    None,
-                );
-                self.source_submenu
-                    .append(&item)
-                    .map_err(|error| AppError::new(format!("menu error: {error}")))?;
-                self.source_items.push((name.clone(), item));
-            }
-            if !self
-                .target_items
-                .iter()
-                .any(|(existing, _)| existing == name)
-            {
-                let item = CheckMenuItem::with_id(
-                    format!("target:{name}"),
-                    name,
-                    true,
-                    name == target,
-                    None,
-                );
-                self.target_submenu
-                    .append(&item)
-                    .map_err(|error| AppError::new(format!("menu error: {error}")))?;
-                self.target_items.push((name.clone(), item));
-            }
-        }
-        for (name, item) in &self.source_items {
-            let want = name == source;
-            if item.is_checked() != want {
-                item.set_checked(want);
-            }
-        }
-        for (name, item) in &self.target_items {
-            let want = name == target;
-            if item.is_checked() != want {
-                item.set_checked(want);
-            }
-        }
-        Ok(())
-    }
-
-    fn update_outputs(&mut self, outputs: &[(String, String)], selected: &str) -> AppResult<()> {
-        let existing_ids: Vec<&str> = self.outputs.iter().map(|(id, _)| id.as_str()).collect();
-        let new_ids: Vec<&str> = outputs.iter().map(|(id, _)| id.as_str()).collect();
-        if existing_ids != new_ids {
-            for (_, item) in self.outputs.drain(..) {
-                let _ = self.output_submenu.remove(&item);
-            }
-            for (id, description) in outputs {
-                let item = CheckMenuItem::with_id(
-                    format!("output:{id}"),
-                    description,
-                    true,
-                    id == selected,
-                    None,
-                );
-                self.output_submenu
-                    .append(&item)
-                    .map_err(|error| AppError::new(format!("menu error: {error}")))?;
-                self.outputs.push((id.clone(), item));
-            }
-        }
-        for (id, item) in &self.outputs {
-            let want = id == selected;
-            if item.is_checked() != want {
-                item.set_checked(want);
-            }
-        }
-        let selected_description = outputs
-            .iter()
-            .find(|(id, _)| id == selected)
-            .map(|(_, description)| description.as_str());
-        let title = format!(
-            "Выход: {}",
-            if selected.is_empty() {
-                "не выбран"
-            } else {
-                selected_description.unwrap_or("выбранный выход недоступен")
-            }
-        );
-        if title != self.output_title {
-            self.output_submenu.set_text(&title);
-            self.output_title = title;
-        }
-        Ok(())
-    }
-}
-
-fn model_title(base: &str, current: &str) -> String {
-    if current.is_empty() {
-        base.to_string()
-    } else {
-        format!("{base}: {current}")
-    }
-}
-
-fn menu_error(error: impl std::fmt::Display) -> AppError {
-    AppError::new(format!("menu error: {error}"))
-}
-
-fn build_menu(
-    engine: &Engine,
-    config: &AppConfig,
-    models: &AppResult<(PathBuf, Vec<String>)>,
-    outputs: &AppResult<Vec<(String, String)>>,
-) -> AppResult<(Menu, TrayMenu)> {
+fn build_menu(engine: &Engine) -> AppResult<(Menu, TrayMenu)> {
     let menu = Menu::new();
-    let status_item = MenuItem::with_id("status", "", false, None);
-    let start_item = MenuItem::with_id(MENU_ID_START_STOP, "", true, None);
-    menu.append(&status_item).map_err(menu_error)?;
+    let status = MenuItem::with_id("status", "", false, None);
+    let start_stop = MenuItem::with_id(MENU_ID_START_STOP, "", true, None);
+    let settings = MenuItem::with_id(MENU_ID_SETTINGS, "Настройки…", true, None);
+    menu.append(&status)
+        .map_err(|error| AppError::new(format!("menu error: {error}")))?;
     menu.append(&PredefinedMenuItem::separator())
-        .map_err(menu_error)?;
-    menu.append(&start_item).map_err(menu_error)?;
-
-    let output_submenu = Submenu::new("Выход", true);
-    menu.append(&output_submenu).map_err(menu_error)?;
-    let volume_item = MenuItem::with_id(MENU_ID_VOLUME, "Громкость выхода…", true, None);
-    menu.append(&volume_item).map_err(menu_error)?;
-
-    let source_submenu = Submenu::new("Наушники", true);
-    let target_submenu = Submenu::new("Целевой звук", true);
-    menu.append(&source_submenu).map_err(menu_error)?;
-    menu.append(&target_submenu).map_err(menu_error)?;
+        .map_err(|error| AppError::new(format!("menu error: {error}")))?;
+    menu.append(&start_stop)
+        .map_err(|error| AppError::new(format!("menu error: {error}")))?;
+    menu.append(&settings)
+        .map_err(|error| AppError::new(format!("menu error: {error}")))?;
     menu.append(&PredefinedMenuItem::separator())
-        .map_err(menu_error)?;
-    let quit_item = MenuItem::with_id(MENU_ID_QUIT, "Выход из приложения", true, None);
-    menu.append(&quit_item).map_err(menu_error)?;
-
+        .map_err(|error| AppError::new(format!("menu error: {error}")))?;
+    let quit = MenuItem::with_id(MENU_ID_QUIT, "Выход из приложения", true, None);
+    menu.append(&quit)
+        .map_err(|error| AppError::new(format!("menu error: {error}")))?;
     let mut tray_menu = TrayMenu {
-        status: status_item,
-        start_stop: start_item,
-        output_submenu,
-        outputs: Vec::new(),
-        source_submenu,
-        target_submenu,
-        source_items: Vec::new(),
-        target_items: Vec::new(),
+        status,
+        start_stop,
         status_text: String::new(),
         start_label: String::new(),
-        output_title: String::new(),
-        source_title: String::new(),
-        target_title: String::new(),
     };
     tray_menu.update_state(engine.state());
-    if let Ok((_, names)) = models {
-        tray_menu.update_models(names, &config.source_model, &config.target_model)?;
-    }
-    if let Ok(list) = outputs {
-        tray_menu.update_outputs(list, &config.output)?;
-    }
     Ok((menu, tray_menu))
 }
 
@@ -610,11 +466,5 @@ fn notify_error(message: &str) {
         .show()
     {
         eprintln!("warning: failed to show notification: {error}");
-    }
-}
-
-impl Drop for TrayApp {
-    fn drop(&mut self) {
-        self.close_volume_window();
     }
 }

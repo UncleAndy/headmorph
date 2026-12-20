@@ -122,32 +122,6 @@ fn run_cli(args: &[String]) -> AppResult<ExitCode> {
             headmorph::tray::run_tray(config_path)?;
             Ok(ExitCode::SUCCESS)
         }
-        "volume-window" => {
-            let mut node_id = None;
-            let mut description = String::new();
-            let mut index = 0;
-            while index + 1 < rest.len() {
-                match rest[index].as_str() {
-                    "--node-id" => {
-                        node_id =
-                            Some(rest[index + 1].parse::<u32>().map_err(|error| {
-                                AppError::new(format!("invalid node id: {error}"))
-                            })?);
-                    }
-                    "--description" => description = rest[index + 1].clone(),
-                    other => {
-                        return Err(AppError::new(format!(
-                            "unknown volume-window argument: {other}"
-                        )));
-                    }
-                }
-                index += 2;
-            }
-            let node_id =
-                node_id.ok_or_else(|| AppError::new("volume-window needs --node-id <id>"))?;
-            headmorph::volume_window::run_volume_window(node_id, &description)?;
-            Ok(ExitCode::SUCCESS)
-        }
         other => Err(AppError::new(format!(
             "unknown command '{other}' (try --help)"
         ))),

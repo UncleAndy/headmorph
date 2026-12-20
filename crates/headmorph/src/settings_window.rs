@@ -1,0 +1,352 @@
+//! Unified HeadMorph settings window: output, models and output volume.
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::sync::mpsc::Sender;
+
+use gtk::prelude::*;
+use gtk::{
+    Adjustment, Box as GtkBox, DropDown, Label, Orientation, PropertyExpression, Scale,
+    SearchEntry, Separator, StringList, StringObject, Window,
+};
+use gtk4 as gtk;
+
+use crate::config::AppConfig;
+use crate::error::{AppError, AppResult};
+use crate::state::AppState;
+
+/// Events sent from GTK callbacks to the tray main loop.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SettingsEvent {
+    /// The user picked another physical output (exact cpal device id).
+    OutputSelected(String),
+    /// The volume slider moved to a percentage (0..=100).
+    VolumeChanged(f32),
+    /// The user picked another source headphone model.
+    SourceSelected(String),
+    /// The user picked another target sound model.
+    TargetSelected(String),
+}
+
+#[derive(Clone, Copy)]
+enum ModelKind {
+    Source,
+    Target,
+}
+
+fn string_expression() -> PropertyExpression {
+    PropertyExpression::new(
+        StringObject::static_type(),
+        None::<gtk::Expression>,
+        "string",
+    )
+}
+
+fn make_dropdown() -> DropDown {
+    DropDown::new(Some(StringList::new(&[])), Some(string_expression()))
+}
+
+fn set_dropdown_strings(dropdown: &DropDown, items: &[String], selected: usize) {
+    let refs: Vec<&str> = items.iter().map(String::as_str).collect();
+    let list = StringList::new(&refs);
+    dropdown.set_model(Some(&list));
+    if !items.is_empty() {
+        dropdown.set_selected(selected.min(items.len() - 1) as u32);
+    }
+    dropdown.set_sensitive(!items.is_empty());
+}
+
+#[derive(Clone)]
+struct ModelPicker {
+    search: SearchEntry,
+    dropdown: DropDown,
+    all: Rc<RefCell<Vec<String>>>,
+    filtered: Rc<RefCell<Vec<String>>>,
+    current: Rc<RefCell<String>>,
+    updating: Rc<Cell<bool>>,
+}
+
+impl ModelPicker {
+    fn new(placeholder: &str, sender: Sender<SettingsEvent>, kind: ModelKind) -> Self {
+        let search = SearchEntry::new();
+        search.set_placeholder_text(Some(placeholder));
+        let dropdown = make_dropdown();
+        dropdown.set_hexpand(true);
+        let picker = Self {
+            search,
+            dropdown,
+            all: Rc::new(RefCell::new(Vec::new())),
+            filtered: Rc::new(RefCell::new(Vec::new())),
+            current: Rc::new(RefCell::new(String::new())),
+            updating: Rc::new(Cell::new(false)),
+        };
+
+        let search_picker = picker.clone();
+        picker.search.connect_search_changed(move |_| {
+            search_picker.rebuild();
+        });
+
+        let dropdown_picker = picker.clone();
+        picker.dropdown.connect_selected_notify(move |dropdown| {
+            if dropdown_picker.updating.get() {
+                return;
+            }
+            let index = dropdown.selected() as usize;
+            let Some(name) = dropdown_picker.filtered.borrow().get(index).cloned() else {
+                return;
+            };
+            if *dropdown_picker.current.borrow() == name {
+                return;
+            }
+            *dropdown_picker.current.borrow_mut() = name.clone();
+            let event = match kind {
+                ModelKind::Source => SettingsEvent::SourceSelected(name),
+                ModelKind::Target => SettingsEvent::TargetSelected(name),
+            };
+            let _ = sender.send(event);
+        });
+
+        picker
+    }
+
+    fn rebuild(&self) {
+        let query = self.search.text().trim().to_lowercase();
+        let items: Vec<String> = self
+            .all
+            .borrow()
+            .iter()
+            .filter(|name| query.is_empty() || name.to_lowercase().contains(&query))
+            .cloned()
+            .collect();
+        let selected = items
+            .iter()
+            .position(|name| name == &*self.current.borrow())
+            .unwrap_or(0);
+        self.updating.set(true);
+        set_dropdown_strings(&self.dropdown, &items, selected);
+        self.updating.set(false);
+        *self.filtered.borrow_mut() = items;
+    }
+
+    fn set_models(&self, names: &[String], current: &str) {
+        if *self.all.borrow() == names && *self.current.borrow() == current {
+            return;
+        }
+        *self.all.borrow_mut() = names.to_vec();
+        *self.current.borrow_mut() = current.to_string();
+        self.rebuild();
+    }
+
+    fn widget(&self) -> GtkBox {
+        let container = GtkBox::new(Orientation::Vertical, 4);
+        container.append(&self.search);
+        container.append(&self.dropdown);
+        container
+    }
+}
+
+#[derive(Clone)]
+struct OutputPicker {
+    dropdown: DropDown,
+    ids: Rc<RefCell<Vec<String>>>,
+    descriptions: Rc<RefCell<Vec<String>>>,
+    current: Rc<RefCell<String>>,
+    updating: Rc<Cell<bool>>,
+}
+
+impl OutputPicker {
+    fn new(sender: Sender<SettingsEvent>) -> Self {
+        let dropdown = make_dropdown();
+        dropdown.set_hexpand(true);
+        let picker = Self {
+            dropdown,
+            ids: Rc::new(RefCell::new(Vec::new())),
+            descriptions: Rc::new(RefCell::new(Vec::new())),
+            current: Rc::new(RefCell::new(String::new())),
+            updating: Rc::new(Cell::new(false)),
+        };
+        let callback_picker = picker.clone();
+        picker.dropdown.connect_selected_notify(move |dropdown| {
+            if callback_picker.updating.get() {
+                return;
+            }
+            let index = dropdown.selected() as usize;
+            let Some(id) = callback_picker.ids.borrow().get(index).cloned() else {
+                return;
+            };
+            if *callback_picker.current.borrow() == id {
+                return;
+            }
+            *callback_picker.current.borrow_mut() = id.clone();
+            let _ = sender.send(SettingsEvent::OutputSelected(id));
+        });
+        picker
+    }
+
+    fn set_outputs(&self, outputs: &[(String, String)], selected: &str) {
+        let ids: Vec<String> = outputs.iter().map(|(id, _)| id.clone()).collect();
+        let descriptions: Vec<String> = outputs
+            .iter()
+            .map(|(_, description)| description.clone())
+            .collect();
+        if *self.ids.borrow() == ids
+            && *self.descriptions.borrow() == descriptions
+            && *self.current.borrow() == selected
+        {
+            return;
+        }
+        let index = ids.iter().position(|id| id == selected).unwrap_or(0);
+        *self.ids.borrow_mut() = ids;
+        *self.descriptions.borrow_mut() = descriptions.clone();
+        *self.current.borrow_mut() = selected.to_string();
+        self.updating.set(true);
+        set_dropdown_strings(&self.dropdown, &descriptions, index);
+        self.updating.set(false);
+    }
+}
+
+/// The persistent HeadMorph settings window.
+pub struct SettingsWindow {
+    window: Window,
+    status: Label,
+    outputs: OutputPicker,
+    volume_scale: Scale,
+    volume_label: Label,
+    volume_updating: Rc<Cell<bool>>,
+    volume_last: Rc<Cell<u32>>,
+    source: ModelPicker,
+    target: ModelPicker,
+}
+
+impl SettingsWindow {
+    /// Builds the settings window; GTK is initialized lazily on first use.
+    pub fn new(sender: Sender<SettingsEvent>) -> AppResult<Self> {
+        if !gtk::is_initialized() {
+            gtk::init()
+                .map_err(|error| AppError::new(format!("failed to initialize GTK: {error}")))?;
+        }
+        let window = Window::builder()
+            .title("HeadMorph — настройки")
+            .default_width(520)
+            .default_height(600)
+            .build();
+        window.connect_close_request(|window| {
+            window.hide();
+            gtk::glib::Propagation::Stop
+        });
+
+        let root = GtkBox::new(Orientation::Vertical, 12);
+        root.set_margin_top(16);
+        root.set_margin_bottom(16);
+        root.set_margin_start(18);
+        root.set_margin_end(18);
+
+        let status = Label::new(None);
+        status.set_xalign(0.0);
+        status.add_css_class("dim-label");
+        root.append(&status);
+        root.append(&Separator::new(Orientation::Horizontal));
+
+        let output_label = Label::new(Some("Выход"));
+        output_label.set_xalign(0.0);
+        let outputs = OutputPicker::new(sender.clone());
+        root.append(&output_label);
+        root.append(&outputs.dropdown);
+
+        let volume_label = Label::new(Some("Громкость выхода"));
+        volume_label.set_xalign(0.0);
+        root.append(&volume_label);
+        let volume_row = GtkBox::new(Orientation::Horizontal, 10);
+        let adjustment = Adjustment::new(0.0, 0.0, 100.0, 1.0, 5.0, 0.0);
+        let volume_scale = Scale::new(Orientation::Horizontal, Some(&adjustment));
+        volume_scale.set_draw_value(false);
+        volume_scale.set_hexpand(true);
+        let volume_value = Label::new(Some("0%"));
+        volume_value.set_width_chars(5);
+        volume_row.append(&volume_scale);
+        volume_row.append(&volume_value);
+        root.append(&volume_row);
+
+        root.append(&Separator::new(Orientation::Horizontal));
+
+        let source_label = Label::new(Some("Наушники (модель, которая у вас)"));
+        source_label.set_xalign(0.0);
+        let source = ModelPicker::new("Поиск модели наушников…", sender.clone(), ModelKind::Source);
+        root.append(&source_label);
+        root.append(&source.widget());
+
+        let target_label = Label::new(Some("Целевой звук (к чему приводим)"));
+        target_label.set_xalign(0.0);
+        let volume_sender = sender.clone();
+        let target = ModelPicker::new("Поиск целевой модели…", sender, ModelKind::Target);
+        root.append(&target_label);
+        root.append(&target.widget());
+
+        window.set_child(Some(&root));
+
+        let volume_updating = Rc::new(Cell::new(false));
+        let volume_last = Rc::new(Cell::new(0_u32));
+        let label_cb = volume_value.clone();
+        let updating_cb = volume_updating.clone();
+        let last_cb = volume_last.clone();
+        volume_scale.connect_value_changed(move |scale| {
+            if updating_cb.get() {
+                return;
+            }
+            let percent = scale.value().round();
+            let percent_u32 = percent as u32;
+            if percent_u32 == last_cb.get() {
+                return;
+            }
+            last_cb.set(percent_u32);
+            label_cb.set_text(&format!("{percent:.0}%"));
+            let _ = volume_sender.send(SettingsEvent::VolumeChanged(percent as f32));
+        });
+
+        Ok(Self {
+            window,
+            status,
+            outputs,
+            volume_scale,
+            volume_label: volume_value,
+            volume_updating,
+            volume_last,
+            source,
+            target,
+        })
+    }
+
+    /// Shows and focuses the window.
+    pub fn present(&self) {
+        self.window.present();
+    }
+
+    /// Updates status, output list, model lists and current selections.
+    pub fn sync(
+        &self,
+        state: &AppState,
+        outputs: &[(String, String)],
+        config: &AppConfig,
+        models: &[String],
+    ) {
+        let status = match state {
+            AppState::Idle => "Коррекция остановлена (звук без обработки)".to_string(),
+            AppState::Running => "Коррекция работает".to_string(),
+            AppState::Error(message) => format!("Ошибка: {message}"),
+        };
+        self.status.set_text(&status);
+        self.outputs.set_outputs(outputs, &config.output);
+        self.source.set_models(models, &config.source_model);
+        self.target.set_models(models, &config.target_model);
+    }
+
+    /// Sets the volume slider from a linear volume (0.0..=1.0).
+    pub fn set_volume(&self, volume: f32) {
+        let percent = (volume.clamp(0.0, 1.0) * 100.0).round();
+        self.volume_updating.set(true);
+        self.volume_scale.set_value(f64::from(percent));
+        self.volume_label.set_text(&format!("{percent:.0}%"));
+        self.volume_last.set(percent as u32);
+        self.volume_updating.set(false);
+    }
+}

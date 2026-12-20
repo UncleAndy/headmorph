@@ -1,4 +1,4 @@
-//! Offline TruePhone profile generator and WAV preview tool.
+//! Offline HeadMorph profile generator and WAV preview tool.
 
 use std::env;
 use std::fmt;

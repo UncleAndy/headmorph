@@ -1,8 +1,8 @@
 use std::path::Path;
 
-use truephone_app::config::AppConfig;
-use truephone_app::engine::Engine;
-use truephone_app::models::resolve_profile;
+use headmorph::config::AppConfig;
+use headmorph::engine::Engine;
+use headmorph::models::resolve_profile;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let path = std::env::args().nth(1).expect("config path");

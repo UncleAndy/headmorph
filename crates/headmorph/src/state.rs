@@ -1,6 +1,6 @@
 use std::fmt;
 
-/// High-level state of the TruePhone application.
+/// High-level state of the HeadMorph application.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppState {
     /// No audio processing is running.

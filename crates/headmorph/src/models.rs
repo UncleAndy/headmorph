@@ -24,7 +24,7 @@ pub fn model_names(config: &AppConfig) -> AppResult<(PathBuf, Vec<String>)> {
 /// Loads a profile for the configured source/target model pair.
 ///
 /// The profile is built from the two CSV curves and cached under
-/// `~/.cache/truephone/profiles/`; the cache name includes a content hash of both
+/// `~/.cache/headmorph/profiles/`; the cache name includes a content hash of both
 /// curves, so editing either CSV produces a fresh profile.
 pub fn resolve_profile(config: &AppConfig) -> AppResult<Profile> {
     config.validate_for_run()?;
@@ -140,7 +140,7 @@ mod tests {
     #[test]
     fn model_names_lists_csv_stems() {
         let dir =
-            std::env::temp_dir().join(format!("truephone-models-{}-list", std::process::id()));
+            std::env::temp_dir().join(format!("headmorph-models-{}-list", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("dir");
         fs::write(dir.join("Alpha.csv"), "frequency,raw\n20,0\n").expect("write");
@@ -156,7 +156,7 @@ mod tests {
     #[test]
     fn resolve_profile_rejects_missing_model() {
         let dir =
-            std::env::temp_dir().join(format!("truephone-models-{}-missing", std::process::id()));
+            std::env::temp_dir().join(format!("headmorph-models-{}-missing", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("dir");
         let mut config = test_config();

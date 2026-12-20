@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
 
-/// Persistent TruePhone configuration stored in `~/.config/truephone/config.toml`.
+/// Persistent HeadMorph configuration stored in `~/.config/headmorph/config.toml`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppConfig {
@@ -95,35 +95,35 @@ impl AppConfig {
     pub fn validate_for_run(&self) -> AppResult<()> {
         if self.source_model.trim().is_empty() {
             return Err(AppError::new(
-                "source headphones model is not configured; run: truephone-app models; truephone-app set-source <model>",
+                "source headphones model is not configured; run: headmorph models; headmorph set-source <model>",
             ));
         }
         if self.target_model.trim().is_empty() {
             return Err(AppError::new(
-                "target sound model is not configured; run: truephone-app models; truephone-app set-target <model>",
+                "target sound model is not configured; run: headmorph models; headmorph set-target <model>",
             ));
         }
         if self.output.trim().is_empty() {
             return Err(AppError::new(
-                "physical output is not configured; run: truephone-app outputs; truephone-app set-output <substring>",
+                "physical output is not configured; run: headmorph outputs; headmorph set-output <substring>",
             ));
         }
         Ok(())
     }
 
-    /// Default config path: `$XDG_CONFIG_HOME/truephone/config.toml` or `$HOME/.config/truephone/config.toml`.
+    /// Default config path: `$XDG_CONFIG_HOME/headmorph/config.toml` or `$HOME/.config/headmorph/config.toml`.
     pub fn default_path() -> AppResult<PathBuf> {
         if let Some(xdg) = env::var_os("XDG_CONFIG_HOME")
             && !xdg.is_empty()
         {
-            return Ok(PathBuf::from(xdg).join("truephone").join("config.toml"));
+            return Ok(PathBuf::from(xdg).join("headmorph").join("config.toml"));
         }
         if let Some(home) = env::var_os("HOME")
             && !home.is_empty()
         {
             return Ok(PathBuf::from(home)
                 .join(".config")
-                .join("truephone")
+                .join("headmorph")
                 .join("config.toml"));
         }
         Err(AppError::new(
@@ -132,7 +132,7 @@ impl AppConfig {
     }
 
     /// Measurement library directory: configured override, else
-    /// `$XDG_DATA_HOME/truephone/measurements` or `$HOME/.local/share/truephone/measurements`.
+    /// `$XDG_DATA_HOME/headmorph/measurements` or `$HOME/.local/share/headmorph/measurements`.
     pub fn measurements_dir(&self) -> AppResult<PathBuf> {
         if !self.measurements_dir.trim().is_empty() {
             return Ok(PathBuf::from(self.measurements_dir.trim()));
@@ -140,7 +140,7 @@ impl AppConfig {
         if let Some(xdg) = env::var_os("XDG_DATA_HOME")
             && !xdg.is_empty()
         {
-            return Ok(PathBuf::from(xdg).join("truephone").join("measurements"));
+            return Ok(PathBuf::from(xdg).join("headmorph").join("measurements"));
         }
         if let Some(home) = env::var_os("HOME")
             && !home.is_empty()
@@ -148,7 +148,7 @@ impl AppConfig {
             return Ok(PathBuf::from(home)
                 .join(".local")
                 .join("share")
-                .join("truephone")
+                .join("headmorph")
                 .join("measurements"));
         }
         Err(AppError::new(
@@ -157,19 +157,19 @@ impl AppConfig {
     }
 
     /// Cache directory for generated pair profiles:
-    /// `$XDG_CACHE_HOME/truephone/profiles` or `$HOME/.cache/truephone/profiles`.
+    /// `$XDG_CACHE_HOME/headmorph/profiles` or `$HOME/.cache/headmorph/profiles`.
     pub fn cache_dir() -> AppResult<PathBuf> {
         if let Some(xdg) = env::var_os("XDG_CACHE_HOME")
             && !xdg.is_empty()
         {
-            return Ok(PathBuf::from(xdg).join("truephone").join("profiles"));
+            return Ok(PathBuf::from(xdg).join("headmorph").join("profiles"));
         }
         if let Some(home) = env::var_os("HOME")
             && !home.is_empty()
         {
             return Ok(PathBuf::from(home)
                 .join(".cache")
-                .join("truephone")
+                .join("headmorph")
                 .join("profiles"));
         }
         Err(AppError::new(
@@ -236,7 +236,7 @@ mod tests {
     #[test]
     fn save_and_load_roundtrip() {
         let directory =
-            std::env::temp_dir().join(format!("truephone-config-test-{}", std::process::id()));
+            std::env::temp_dir().join(format!("headmorph-config-test-{}", std::process::id()));
         let path = directory.join("config.toml");
         let config = AppConfig {
             source_model: "Source".to_string(),
@@ -254,7 +254,7 @@ mod tests {
     #[test]
     fn legacy_profile_path_migrates_to_models() {
         let directory =
-            std::env::temp_dir().join(format!("truephone-migrate-test-{}", std::process::id()));
+            std::env::temp_dir().join(format!("headmorph-migrate-test-{}", std::process::id()));
         fs::create_dir_all(&directory).expect("dir must be created");
         let profile_path = directory.join("legacy.toml");
         let profile = profile::Profile {

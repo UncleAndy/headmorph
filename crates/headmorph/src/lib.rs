@@ -1,4 +1,4 @@
-//! TruePhone application library.
+//! HeadMorph application library.
 //!
 //! Configuration, PipeWire virtual nodes, cpal device discovery, the audio
 //! pipeline and the application state machine.

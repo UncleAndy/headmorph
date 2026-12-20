@@ -921,6 +921,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 
 [[package]]
+name = "headmorph"
+version = "0.1.0"
+dependencies = [
+ "cpal",
+ "dsp-core",
+ "gtk4",
+ "notify-rust",
+ "pipewire",
+ "profile",
+ "serde",
+ "signal-hook",
+ "toml",
+ "tray-icon",
+]
+
+[[package]]
 name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2104,22 +2120,6 @@ dependencies = [
  "png",
  "thiserror 2.0.21",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "truephone-app"
-version = "0.1.0"
-dependencies = [
- "cpal",
- "dsp-core",
- "gtk4",
- "notify-rust",
- "pipewire",
- "profile",
- "serde",
- "signal-hook",
- "toml",
- "tray-icon",
 ]
 
 [[package]]

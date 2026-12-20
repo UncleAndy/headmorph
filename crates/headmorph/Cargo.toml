@@ -1,6 +1,6 @@
 [package]
-name = "truephone-app"
-description = "TruePhone application: PipeWire backend, audio pipeline and tray"
+name = "headmorph"
+description = "HeadMorph application: PipeWire backend, audio pipeline and tray"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

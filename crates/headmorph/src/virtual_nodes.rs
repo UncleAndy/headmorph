@@ -14,14 +14,14 @@ use pipewire::types::ObjectType;
 use crate::SAMPLE_RATE_HZ;
 use crate::error::{AppError, AppResult};
 
-/// Node name of the TruePhone virtual sink (system audio plays into it).
-pub const SINK_NAME: &str = "truephone-sink";
+/// Node name of the HeadMorph virtual sink (system audio plays into it).
+pub const SINK_NAME: &str = "headmorph-sink";
 /// Node name of the paired virtual source (the application captures from it).
-pub const SOURCE_NAME: &str = "truephone-source";
+pub const SOURCE_NAME: &str = "headmorph-source";
 /// Human-readable description of the virtual sink.
-pub const SINK_DESCRIPTION: &str = "TruePhone Virtual Sink";
+pub const SINK_DESCRIPTION: &str = "HeadMorph Virtual Sink";
 /// Human-readable description of the virtual source.
-pub const SOURCE_DESCRIPTION: &str = "TruePhone Virtual Source";
+pub const SOURCE_DESCRIPTION: &str = "HeadMorph Virtual Source";
 
 /// A node discovered in the PipeWire registry.
 #[derive(Debug, Clone, PartialEq, Eq)]

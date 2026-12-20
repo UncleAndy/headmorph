@@ -209,7 +209,7 @@ impl TrayApp {
         match result {
             Ok(()) => {
                 println!(
-                    "TruePhone correction: {} -> {}; output \"{}\" ({})",
+                    "HeadMorph correction: {} -> {}; output \"{}\" ({})",
                     self.config.source_model,
                     self.config.target_model,
                     self.engine.output_description(),
@@ -309,7 +309,7 @@ impl TrayApp {
         if matches!(self.engine.state(), AppState::Error(_)) {
             self.pending_resume = Some(was_running);
         } else {
-            println!("TruePhone: physical output reconnected; playback resumed");
+            println!("HeadMorph: physical output reconnected; playback resumed");
             notify_info("Физический выход снова доступен — звук восстановлен.");
             self.refresh()?;
         }
@@ -484,9 +484,9 @@ fn model_submenu(
 
 fn tooltip_for(state: &AppState) -> String {
     match state {
-        AppState::Idle => "TruePhone: коррекция остановлена (звук без обработки)".to_string(),
-        AppState::Running => "TruePhone: коррекция работает".to_string(),
-        AppState::Error(message) => format!("TruePhone: ошибка — {message}"),
+        AppState::Idle => "HeadMorph: коррекция остановлена (звук без обработки)".to_string(),
+        AppState::Running => "HeadMorph: коррекция работает".to_string(),
+        AppState::Error(message) => format!("HeadMorph: ошибка — {message}"),
     }
 }
 
@@ -525,9 +525,9 @@ fn state_icon(state: &AppState) -> Icon {
 
 fn notify_info(message: &str) {
     if let Err(error) = notify_rust::Notification::new()
-        .summary("TruePhone")
+        .summary("HeadMorph")
         .body(message)
-        .appname("truephone-app")
+        .appname("headmorph")
         .show()
     {
         eprintln!("warning: failed to show notification: {error}");
@@ -536,9 +536,9 @@ fn notify_info(message: &str) {
 
 fn notify_error(message: &str) {
     if let Err(error) = notify_rust::Notification::new()
-        .summary("TruePhone")
+        .summary("HeadMorph")
         .body(message)
-        .appname("truephone-app")
+        .appname("headmorph")
         .show()
     {
         eprintln!("warning: failed to show notification: {error}");

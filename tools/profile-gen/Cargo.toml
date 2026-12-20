@@ -1,6 +1,6 @@
 [package]
 name = "profile-gen"
-description = "Offline TruePhone profile generator and WAV preview tool"
+description = "Offline HeadMorph profile generator and WAV preview tool"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

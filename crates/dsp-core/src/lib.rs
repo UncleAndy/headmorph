@@ -1,4 +1,4 @@
-//! DSP primitives for TruePhone.
+//! DSP primitives for HeadMorph.
 //!
 //! The crate is independent of PipeWire and the UI: it designs the minimum-phase
 //! correction filter, evaluates its magnitude response and applies it offline.

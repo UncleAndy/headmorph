@@ -1,6 +1,6 @@
 [package]
 name = "profile"
-description = "TruePhone profile format, measurement curves and provenance"
+description = "HeadMorph profile format, measurement curves and provenance"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

@@ -1,8 +1,8 @@
-# TruePhone
+# HeadMorph
 
-TruePhone corrects the tonal balance of headphones on Linux. System audio goes through a virtual PipeWire sink, passes through a minimum-phase FIR correction (Denon AH-D7200 corrected towards Beyerdynamic DT 770 Pro in the MVP), and is played to an explicitly selected physical output.
+HeadMorph corrects the tonal balance of headphones on Linux. System audio goes through a virtual PipeWire sink, passes through a minimum-phase FIR correction (Denon AH-D7200 corrected towards Beyerdynamic DT 770 Pro in the MVP), and is played to an explicitly selected physical output.
 
-Status: stages 0-4 of the development plan are implemented - workspace, build environment, profile data model, offline minimum-phase FIR generation and WAV preview, a streaming FIR convolver with a fixed 256-sample latency and no allocations on the audio path, a PipeWire spike (verified in a sandbox and on the target machine), and the application audio pipeline with config, state machine and output-loss handling (verified in a sandbox; hardware end-to-end acceptance on the target machine is pending). The tray application (stage 5) is not implemented yet.
+Status: stages 0-6 of the development plan are implemented; the MVP was accepted on the target machine on 2026-12-20 (listening check on Denon AH-D7200 vs DT 770 Pro, output-loss/reconnect scenario, tray and volume-window checks). Release version `0.1.0`.
 
 ## Architecture (MVP)
 
@@ -10,7 +10,7 @@ Status: stages 0-4 of the development plan are implemented - workspace, build en
 system audio
     |
     v
-PipeWire virtual sink (loopback node owned by TruePhone)
+PipeWire virtual sink (loopback node owned by HeadMorph)
     |
     v
 cpal capture -> dsp-core FIR (2048 taps @ 48 kHz, min-phase) -> cpal playback
@@ -30,14 +30,14 @@ cpal capture -> dsp-core FIR (2048 taps @ 48 kHz, min-phase) -> cpal playback
 | `crates/dsp-core` | FIR synthesis, magnitude response measurement, offline and streaming convolution |
 | `crates/profile` | measurement CSV parsing, correction curve, profile model and validation |
 | `tools/profile-gen` | offline CLI: two CSV curves -> profile; WAV -> processed WAV |
-| `crates/truephone-app` | application binary (PipeWire backend, pipeline, tray); placeholder until stage 4, plus the `pw_spike` example (stage 3) |
+| `crates/headmorph` | application binary (PipeWire backend, audio pipeline, tray, volume window); plus the `pw_spike` example (stage 3) |
 | `docs/architecture/architecture.md` | approved MVP architecture, version 1.0 |
 | `docs/development/plan.md` | stages 0-6 with deliverables and acceptance gates |
 | `docs/decisions.md` | locked project decisions journal |
 
 ## Requirements
 
-- NixOS 26.05 with flakes enabled (the dev shell provides Rust, PipeWire, ALSA, pkg-config and clang).
+- NixOS 26.05 with flakes enabled (the dev shell provides Rust, PipeWire, ALSA, GTK4, pkg-config and clang).
 - A running PipeWire session with WirePlumber.
 
 ## Build and test
@@ -74,39 +74,47 @@ The output is a 32-bit float WAV with the preamp applied.
 
 ## Application (stages 4-5)
 
-`truephone-app` reads `~/.config/truephone/config.toml` (`source_model`, `target_model`, `output`, optional `measurements_dir`). Use `--config <path>` to override the config path. An old stage-4 `profile = "..."` config is migrated on load to the source/target model names from that profile.
+`headmorph` reads `~/.config/headmorph/config.toml` (`source_model`, `target_model`, `output`, optional `measurements_dir`). Use `--config <path>` to override the config path. An old stage-4 `profile = "..."` config is migrated on load to the source/target model names from that profile.
 
-Headphone models come from CSV files in the measurement library (`~/.local/share/truephone/measurements/` by default; change it with `set-measurements-dir` or `measurements_dir`). Adding a model means dropping a `Name.csv` (`frequency,raw`) file there. A pair profile is synthesized on demand and cached under `~/.cache/truephone/profiles/` with a content hash of both CSVs.
+Headphone models come from CSV files in the measurement library (`~/.local/share/headmorph/measurements/` by default; change it with `set-measurements-dir` or `measurements_dir`). Adding a model means dropping a `Name.csv` (`frequency,raw`) file there. A pair profile is synthesized on demand and cached under `~/.cache/headmorph/profiles/` with a content hash of both CSVs.
 
 ```sh
-mkdir -p ~/.local/share/truephone/measurements
-cp tmp/headphone-measurements/autoeq-oratory1990/*.csv ~/.local/share/truephone/measurements/
+mkdir -p ~/.local/share/headmorph/measurements
+cp tmp/headphone-measurements/autoeq-oratory1990/*.csv ~/.local/share/headmorph/measurements/
 
-nix develop --command cargo run -p truephone-app -- models
-nix develop --command cargo run -p truephone-app -- set-source "Denon AH-D7200"
-nix develop --command cargo run -p truephone-app -- set-target "Beyerdynamic DT 770 Pro"
-nix develop --command cargo run -p truephone-app -- outputs
-nix develop --command cargo run -p truephone-app -- set-output "Steinberg UR22C"
-nix develop --command cargo run -p truephone-app -- show-config
-nix develop --command cargo run -p truephone-app -- run     # headless
-nix develop --command cargo run -p truephone-app -- tray    # tray GUI
+nix develop --command cargo run -p headmorph -- models
+nix develop --command cargo run -p headmorph -- set-source "Denon AH-D7200"
+nix develop --command cargo run -p headmorph -- set-target "Beyerdynamic DT 770 Pro"
+nix develop --command cargo run -p headmorph -- outputs
+nix develop --command cargo run -p headmorph -- set-output "Steinberg UR22C"
+nix develop --command cargo run -p headmorph -- show-config
+nix develop --command cargo run -p headmorph -- run     # headless
+nix develop --command cargo run -p headmorph -- tray    # tray GUI
 ```
 
-`run` creates the virtual loopback pair (`truephone-sink` / `truephone-source`), captures from the virtual source, applies the selected pair's profile through a 256-sample-latency streaming FIR, and plays to the selected physical output at 48 kHz stereo F32. Select `TruePhone Virtual Sink` as the system output to route system audio through the app. If the selected output disappears, playback stops with a warning and exit code 1; there is no automatic output switch. Physical output volume is not changed automatically: the level is remembered at startup and restored on exit, while in-session adjustment is done from the tray menu item `Громкость выхода…` (a small GTK4 window with a 0–100% slider).
+`run` creates the virtual loopback pair (`headmorph-sink` / `headmorph-source`), captures from the virtual source, applies the selected pair's profile through a 256-sample-latency streaming FIR, and plays to the selected physical output at 48 kHz stereo F32. Select `HeadMorph Virtual Sink` as the system output to route system audio through the app. If the selected output disappears, playback stops with a warning and exit code 1; there is no automatic switch to another output. Physical output volume is not changed automatically: the level is remembered at startup and restored on exit, while in-session adjustment is done from the tray menu item `Громкость выхода…` (a small GTK4 window with a 0–100% slider). When the same selected physical output reconnects, playback resumes automatically (no auto-switch to a different output).
 
-`tray` runs the tray icon (`tray-icon` with the `ksni` backend): status line, `Запустить/Остановить`, `Выход` (physical outputs, own sink excluded), `Громкость выхода…` (root menu item opening the GTK4 slider window for the selected physical output), `Наушники` and `Целевой звук` (models from the measurement library), `Выход из приложения`. Icon colours: grey idle, green running, red error; errors also trigger a desktop notification (`notify-rust`). Choices are saved to the config on change. Virtual nodes live for the whole tray process and, when a physical output is selected, capture/playback starts immediately in bypass mode: in the stopped state the FIR is skipped but the profile preamp gain is still applied, so toggling `Запустить`/`Остановить` does not jump in loudness; `Запустить` enables correction and `Остановить` disables only tonal correction without stopping audio. Tone correction direction is `G(f) = target(f) - source(f)` (the model in `Наушники` is corrected toward `Целевой звук`; `source → target`).
+`tray` runs the tray icon (`tray-icon` with the `ksni` backend): status line, `Запустить/Остановить`, `Выход` (physical outputs, own sink excluded), `Громкость выхода…` (root menu item opening the GTK4 slider window for the selected physical output), `Наушники` and `Целевой звук` (models from the measurement library), `Выход из приложения`. Icon colours: grey idle, green running, red error; errors also trigger a desktop notification (`notify-rust`). Choices are saved to the config on change. Virtual nodes live for the whole tray process and, when a physical output is selected, capture/playback starts immediately in bypass mode: in the stopped state the FIR is skipped but the profile preamp gain is still applied, so toggling `Запустить`/`Остановить` does not jump in loudness; `Запустить` enables correction and `Остановить` disables only tonal correction without stopping audio. Tone correction direction is `G(f) = target(f) - source(f)` (the model in `Наушники` is corrected toward `Целевой звук`; `source → target`). If the selected output disappears, the tray remembers the mode and automatically resumes when the same output returns.
 
 ## PipeWire spike (stage 3)
 
-The `pw_spike` example creates the virtual loopback pair (`truephone-spike-sink` / `truephone-spike-source`) in its own PipeWire context and prints the devices seen through the cpal PipeWire host. Run it in a normal desktop PipeWire + WirePlumber session:
+The `pw_spike` example creates the virtual loopback pair (`headmorph-spike-sink` / `headmorph-spike-source`) in its own PipeWire context and prints the devices seen through the cpal PipeWire host. Run it in a normal desktop PipeWire + WirePlumber session:
 
 ```sh
-nix develop --command cargo run -p truephone-app --example pw_spike -- --list
-nix develop --command cargo run -p truephone-app --example pw_spike -- --self-test --seconds 3
-nix develop --command cargo run -p truephone-app --example pw_spike -- --output "<substring of physical output>" --seconds 5
+nix develop --command cargo run -p headmorph --example pw_spike -- --list
+nix develop --command cargo run -p headmorph --example pw_spike -- --self-test --seconds 3
+nix develop --command cargo run -p headmorph --example pw_spike -- --output "<substring of physical output>" --seconds 5
 ```
 
 `--self-test` plays a 440 Hz tone into the virtual sink and captures it from the paired source. `--output` plays the tone to an explicitly selected physical output; add `--fallback-native` to retry at the device default rate if 48 kHz is rejected. The nodes exist only while the process runs.
+
+## Limitations (MVP)
+
+- Linux + PipeWire/WirePlumber only; the system output must be selected manually as `HeadMorph Virtual Sink`.
+- Tonal correction only: no crossfeed, HRTF/BRIR, reverb, profile catalogue, DAW plugin or Windows support.
+- Measurement curves belong to oratory1990/AutoEq; raw CSV files and derived profiles are not committed. The DT 770 Pro impedance variant used by the measurement is not confirmed; the measurement rig is oratory1990.
+- If the selected physical output disappears, playback stops with a warning; when the same output returns, playback resumes automatically. No automatic switch to a different output.
+- Physical output volume is not changed at startup; remembered level is restored on application exit, and other in-session adjustment is done only via the `Громкость выхода…` window.
 
 ## Data sources and licensing
 

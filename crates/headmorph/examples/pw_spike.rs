@@ -1,6 +1,6 @@
 //! Stage 3 PipeWire spike.
 //!
-//! Creates the TruePhone virtual loopback pair in the process's own PipeWire
+//! Creates the HeadMorph virtual loopback pair in the process's own PipeWire
 //! context, lists the devices exposed through the cpal PipeWire host, and can
 //! run a self-test (cpal output into the virtual sink -> cpal capture from the
 //! paired source) or play a tone to an explicitly selected physical output.
@@ -24,10 +24,10 @@ use pipewire::registry::GlobalObject;
 use pipewire::spa::utils::dict::DictRef;
 use pipewire::types::ObjectType;
 
-const SINK_NAME: &str = "truephone-spike-sink";
-const SOURCE_NAME: &str = "truephone-spike-source";
-const SINK_DESCRIPTION: &str = "TruePhone Spike Sink";
-const SOURCE_DESCRIPTION: &str = "TruePhone Spike Source";
+const SINK_NAME: &str = "headmorph-spike-sink";
+const SOURCE_NAME: &str = "headmorph-spike-source";
+const SINK_DESCRIPTION: &str = "HeadMorph Spike Sink";
+const SOURCE_DESCRIPTION: &str = "HeadMorph Spike Source";
 const SAMPLE_RATE: u32 = 48_000;
 const CHANNELS: u16 = 2;
 
@@ -131,7 +131,7 @@ fn parse_options(args: &[String]) -> Result<Options, SpikeError> {
 
 fn print_help() {
     println!(
-        "pw_spike {}\n\nUsage:\n  pw_spike [--list] [--self-test] [--output <SUBSTR>] [--fallback-native]\n           [--seconds <SECONDS>] [--tone <HZ>]\n\nCreates the TruePhone virtual loopback pair (Audio/Sink + Audio/Source, F32 48 kHz stereo),\nlists cpal PipeWire devices, and optionally runs:\n  --self-test        play a tone into the virtual sink and capture it from the paired source\n  --output <SUBSTR>  play a tone to the matching physical output device\n  --list             only list the devices, then exit\n  --fallback-native  if 48 kHz output fails, retry at the device default rate\n  --seconds <N>      how long to run the streams (default 3)\n  --tone <HZ>        tone frequency (default 440)",
+        "pw_spike {}\n\nUsage:\n  pw_spike [--list] [--self-test] [--output <SUBSTR>] [--fallback-native]\n           [--seconds <SECONDS>] [--tone <HZ>]\n\nCreates the HeadMorph virtual loopback pair (Audio/Sink + Audio/Source, F32 48 kHz stereo),\nlists cpal PipeWire devices, and optionally runs:\n  --self-test        play a tone into the virtual sink and capture it from the paired source\n  --output <SUBSTR>  play a tone to the matching physical output device\n  --list             only list the devices, then exit\n  --fallback-native  if 48 kHz output fails, retry at the device default rate\n  --seconds <N>      how long to run the streams (default 3)\n  --tone <HZ>        tone frequency (default 440)",
         env!("CARGO_PKG_VERSION")
     );
 }

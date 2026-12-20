@@ -1,4 +1,4 @@
-//! Profile data model, measurement curves and provenance for TruePhone.
+//! Profile data model, measurement curves and provenance for HeadMorph.
 
 pub mod library;
 pub mod measurement;

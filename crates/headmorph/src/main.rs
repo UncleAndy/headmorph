@@ -1,21 +1,21 @@
-//! TruePhone application entry point.
+//! HeadMorph application entry point.
 
 use std::env;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use truephone_app::SAMPLE_RATE_HZ;
-use truephone_app::config::AppConfig;
-use truephone_app::devices::{
+use headmorph::SAMPLE_RATE_HZ;
+use headmorph::config::AppConfig;
+use headmorph::devices::{
     enumerate_devices, format_stream_config, physical_outputs, pipewire_host,
     resolve_physical_output,
 };
-use truephone_app::engine::Engine;
-use truephone_app::error::{AppError, AppResult};
-use truephone_app::models::{model_names, resolve_profile};
-use truephone_app::state::AppState;
-use truephone_app::virtual_nodes::VirtualNodes;
+use headmorph::engine::Engine;
+use headmorph::error::{AppError, AppResult};
+use headmorph::models::{model_names, resolve_profile};
+use headmorph::state::AppState;
+use headmorph::virtual_nodes::VirtualNodes;
 
 fn main() -> ExitCode {
     let args: Vec<String> = env::args().skip(1).collect();
@@ -30,7 +30,7 @@ fn main() -> ExitCode {
 
 fn print_help() {
     println!(
-        "truephone-app {}\n\nUsage:\n  truephone-app [--config <path>] outputs\n  truephone-app [--config <path>] models\n  truephone-app [--config <path>] set-output <substring>\n  truephone-app [--config <path>] set-source <model>\n  truephone-app [--config <path>] set-target <model>\n  truephone-app [--config <path>] set-profile <profile.toml>\n  truephone-app [--config <path>] set-measurements-dir <directory>\n  truephone-app [--config <path>] show-config\n  truephone-app [--config <path>] run\n  truephone-app [--config <path>] tray\n  truephone-app --help | --version\n\nDefault config path: $XDG_CONFIG_HOME/truephone/config.toml or $HOME/.config/truephone/config.toml.\n`outputs` lists selectable physical outputs; `models` lists CSV curves in the\nmeasurement library; `set-source`/`set-target` choose the headphone pair.\n`set-profile` sets the pair from a generated profile's model names.",
+        "headmorph {}\n\nUsage:\n  headmorph [--config <path>] outputs\n  headmorph [--config <path>] models\n  headmorph [--config <path>] set-output <substring>\n  headmorph [--config <path>] set-source <model>\n  headmorph [--config <path>] set-target <model>\n  headmorph [--config <path>] set-profile <profile.toml>\n  headmorph [--config <path>] set-measurements-dir <directory>\n  headmorph [--config <path>] show-config\n  headmorph [--config <path>] run\n  headmorph [--config <path>] tray\n  headmorph --help | --version\n\nDefault config path: $XDG_CONFIG_HOME/headmorph/config.toml or $HOME/.config/headmorph/config.toml.\n`outputs` lists selectable physical outputs; `models` lists CSV curves in the\nmeasurement library; `set-source`/`set-target` choose the headphone pair.\n`set-profile` sets the pair from a generated profile's model names.",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -60,7 +60,7 @@ fn run_cli(args: &[String]) -> AppResult<ExitCode> {
         return Ok(ExitCode::SUCCESS);
     }
     if args.iter().any(|arg| arg == "--version" || arg == "-V") {
-        println!("truephone-app {}", env!("CARGO_PKG_VERSION"));
+        println!("headmorph {}", env!("CARGO_PKG_VERSION"));
         return Ok(ExitCode::SUCCESS);
     }
     let (config_path, command_args) = split_config_arg(args)?;
@@ -119,7 +119,7 @@ fn run_cli(args: &[String]) -> AppResult<ExitCode> {
         }
         "run" => command_run(&config_path),
         "tray" => {
-            truephone_app::tray::run_tray(config_path)?;
+            headmorph::tray::run_tray(config_path)?;
             Ok(ExitCode::SUCCESS)
         }
         "volume-window" => {
@@ -145,7 +145,7 @@ fn run_cli(args: &[String]) -> AppResult<ExitCode> {
             }
             let node_id =
                 node_id.ok_or_else(|| AppError::new("volume-window needs --node-id <id>"))?;
-            truephone_app::volume_window::run_volume_window(node_id, &description)?;
+            headmorph::volume_window::run_volume_window(node_id, &description)?;
             Ok(ExitCode::SUCCESS)
         }
         other => Err(AppError::new(format!(
@@ -187,7 +187,7 @@ fn command_set_output(config_path: &Path, query: &str) -> AppResult<()> {
     config.save(config_path)?;
     println!("output = {} ({})", entry.id, entry.description);
     if config.profile.trim().is_empty() {
-        println!("profile is not set; run: truephone-app set-profile <profile.toml>");
+        println!("profile is not set; run: headmorph set-profile <profile.toml>");
     }
     Ok(())
 }
@@ -310,7 +310,7 @@ fn command_run(config_path: &Path) -> AppResult<ExitCode> {
     let mut engine = Engine::new(&config)?;
     engine.start(&config, &profile)?;
     println!(
-        "TruePhone running: capture from virtual source, output to \"{}\" ({})",
+        "HeadMorph running: capture from virtual source, output to \"{}\" ({})",
         engine.output_description(),
         engine.output_id()
     );

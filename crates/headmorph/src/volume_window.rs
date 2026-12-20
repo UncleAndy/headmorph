@@ -16,20 +16,20 @@ pub fn run_volume_window(node_id: u32, description: &str) -> AppResult<()> {
     let initial = crate::volume::get_output_volume(node_id)?;
     let description = description.to_string();
     let app = Application::builder()
-        .application_id("world.andyhost.truephone.volume")
+        .application_id("world.andyhost.headmorph.volume")
         .build();
     app.connect_activate(move |app| {
         build_window(app, node_id, &description, initial);
     });
     // Do not pass our CLI flags to GTK's option parser.
-    app.run_with_args::<&str>(&["truephone-app"]);
+    app.run_with_args::<&str>(&["headmorph"]);
     Ok(())
 }
 
 fn build_window(app: &Application, node_id: u32, description: &str, initial: f32) {
     let window = ApplicationWindow::builder()
         .application(app)
-        .title("TruePhone — громкость выхода")
+        .title("HeadMorph — громкость выхода")
         .default_width(360)
         .default_height(96)
         .resizable(false)

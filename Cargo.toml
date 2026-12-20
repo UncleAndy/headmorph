@@ -3,7 +3,7 @@ resolver = "3"
 members = [
     "crates/dsp-core",
     "crates/profile",
-    "crates/truephone-app",
+    "crates/headmorph",
     "tools/profile-gen",
 ]
 

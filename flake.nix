@@ -1,5 +1,5 @@
 {
-  description = "TruePhone development environment";
+  description = "HeadMorph development environment";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
@@ -25,7 +25,7 @@
         ];
       in {
         devShells.default = pkgs.mkShell {
-          name = "truephone-dev";
+          name = "headmorph-dev";
 
           nativeBuildInputs = with pkgs; [
             pkg-config

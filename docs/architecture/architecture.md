@@ -1,4 +1,4 @@
-# Архитектура TruePhone — MVP
+# Архитектура HeadMorph — MVP
 
 Статус: утверждена (версия 1.0, 2026-12-20); решения из `docs/decisions.md`. Документ описывает только Linux MVP: системный звук → виртуальный выход → коррекция АЧХ Denon AH-D7200 под DT 770 Pro → физический выход.
 
@@ -6,9 +6,9 @@
 
 - Тональная коррекция по выбранной паре моделей: пользователь выбирает модель своих наушников
   и модель-цель; список моделей — автоматически по CSV-кривым в локальной папке замеров
-  (`~/.local/share/truephone/measurements/` по умолчанию). Стартовая пара — Denon AH-D7200 →
+  (`~/.local/share/headmorph/measurements/` по умолчанию). Стартовая пара — Denon AH-D7200 →
   Beyerdynamic DT 770 Pro. Готовые комбинации профилей не хранятся: FIR/preamp считаются из
-  выбранной пары и кэшируются в `~/.cache/truephone/profiles/`. Только тональная коррекция.
+  выбранной пары и кэшируются в `~/.cache/headmorph/profiles/`. Только тональная коррекция.
 - Нет эмуляции комнаты, HRTF/BRIR, кроссфида, многопрофильного каталога.
 - Управление: трей-иконка (статус, выбор физического выхода, выбор профиля, старт/стоп, выход). Запуск вручную.
 - Windows, плагины DAW, стриминг — вне MVP; DSP-ядро остаётся библиотекой, пригодной для них.
@@ -20,7 +20,7 @@ Cargo.toml               # workspace
 crates/dsp-core/         # фильтры, свёртка, измерение АЧХ — без PipeWire и UI
 crates/profile/          # формат профиля (TOML/JSON), провенанс, загрузка/валидация
 tools/profile-gen/       # офлайн-генератор коэффициентов из CSV АЧХ
-crates/truephone-app/    # бинарник: PipeWire-бэкенд + трей
+crates/headmorph/    # бинарник: PipeWire-бэкенд + трей
 ```
 
 Не заводить пустые крейты под будущие адаптеры: DAW-плагин позже подключит `dsp-core` напрямую.
@@ -42,13 +42,13 @@ crates/truephone-app/    # бинарник: PipeWire-бэкенд + трей
 ## Слой профилей
 
 - Файл профиля: `id`, название, модели-источник и цель, источник измерений (oratory1990/AutoEq), стенд, дата, sample rate, коэффициенты FIR или параметры PEQ, preamp, лицензионная пометка.
-- Профиль с коэффициентами — производная от чужих замеров; в git его не кладём до проверки условий oratory1990. Для MVP `profile-gen` кладёт его в `tmp/` (или `~/.local/share/truephone/profiles/`), провенанс пишется рядом.
+- Профиль с коэффициентами — производная от чужих замеров; в git его не кладём до проверки условий oratory1990. Для MVP `profile-gen` кладёт его в `tmp/` (или `~/.local/share/headmorph/profiles/`), провенанс пишется рядом.
 - Валидация при загрузке: частота, длина фильтра, конечность коэффициентов, preamp ≤ 0 дБ.
 
 ## PipeWire-бэкенд
 
 - Аудио-ввод/вывод — через **cpal** с PipeWire-хостом (`cpal` 0.18, feature `pipewire`; проверено в transono): `cpal::host_from_id(cpal::HostId::PipeWire)`, input-поток захватывает звук виртуального узла, output-поток играет обработанный сигнал на выбранный физический выход. Собственный узел исключается из списка физических выходов по имени/описанию.
-- Виртуальные узлы создаются нативным PipeWire, как в transono (`src/bin/transonovirt.rs`): в своём процессе поднимается `pipewire` crate (MainLoopRc + ContextRc + connect_rc), затем грузится `libpipewire-module-loopback` через `pw_context_load_module`. Модуль живёт, пока жив процесс; приложение управляет временем жизни узлов само. Это и есть «виртуальный sink + парный source»: capture-сторона loopback (media.class = Audio/Sink) — то, куда играет система, playback-сторона (Audio/Source) — то, откуда захватывает TruePhone.
+- Виртуальные узлы создаются нативным PipeWire, как в transono (`src/bin/transonovirt.rs`): в своём процессе поднимается `pipewire` crate (MainLoopRc + ContextRc + connect_rc), затем грузится `libpipewire-module-loopback` через `pw_context_load_module`. Модуль живёт, пока жив процесс; приложение управляет временем жизни узлов само. Это и есть «виртуальный sink + парный source»: capture-сторона loopback (media.class = Audio/Sink) — то, куда играет система, playback-сторона (Audio/Source) — то, откуда захватывает HeadMorph.
 - Свойства loopback (из transono): audio.format = F32, audio.rate = 48000, audio.position = FL,FR; `node.virtual = true`; на capture-стороне `node.passive = true`, `node.autoconnect = false`, `node.dont-reconnect = true`, `target.delay-connect = true`; на playback-стороне `node.virtual = true`, `node.autoconnect = false`. Внутренние потоки loopback не должны автоматически подключаться к звуковой карте (иначе узел уходит на железо вместо приложения).
 - Определение виртуальных устройств при перечислении: у узла нет свойства `device.id` (как в `src/audio/pipewire/device.rs` transono).
 - Старый механизм transono через `pactl load-module module-null-sink` + `module-remap-source` (`src/ctl/pipewire.rs`) не используем — оставлен только как справка.
@@ -58,7 +58,7 @@ crates/truephone-app/    # бинарник: PipeWire-бэкенд + трей
 ## Трей и конфигурация
 
 - Трей на `tray-icon` (Linux-бэкенд — `ksni`, чистый Rust без GTK; проверить в спайке, что нужный backend доступен в текущей версии крейта): StatusNotifierItem, меню «Запустить/Остановить», «Выход» (список физических sink), «Наушники» и «Целевой звук» (модели из локальной папки CSV-замеров), «Выход из приложения». Иконка отражает состояние (остановлено / работает / ошибка).
-- Настройки в `~/.config/truephone/config.toml`: выбранные модели (`source_model`, `target_model`), физический выход (`output`), каталог замеров при необходимости. Пишутся при изменении.
+- Настройки в `~/.config/headmorph/config.toml`: выбранные модели (`source_model`, `target_model`), физический выход (`output`), каталог замеров при необходимости. Пишутся при изменении.
 
 ## Ошибки и отказы
 
@@ -75,14 +75,14 @@ crates/truephone-app/    # бинарник: PipeWire-бэкенд + трей
 
 ## Результаты спайка (этап 3)
 
-Проверено 2026-12-20 в песочнице на приватном демоне PipeWire 1.6.6 + WirePlumber 0.5.14 (без физической звуковой карты), пример `crates/truephone-app/examples/pw_spike.rs`:
+Проверено 2026-12-20 в песочнице на приватном демоне PipeWire 1.6.6 + WirePlumber 0.5.14 (без физической звуковой карты), пример `crates/headmorph/examples/pw_spike.rs`:
 
-- Виртуальная пара создаётся загрузкой `libpipewire-module-loopback` в собственном контексте приложения (`MainLoopRc` + `ContextRc` + `connect_rc`), как в transono. В реестре видны узлы `truephone-spike-sink` (`Audio/Sink`) и `truephone-spike-source` (`Audio/Source`) с `node.virtual=true`, `node.autoconnect=false`, `node.dont-reconnect=true`, `target.delay-connect=true`, `node.passive=true`; `device.id` у обоих отсутствует.
+- Виртуальная пара создаётся загрузкой `libpipewire-module-loopback` в собственном контексте приложения (`MainLoopRc` + `ContextRc` + `connect_rc`), как в transono. В реестре видны узлы `headmorph-spike-sink` (`Audio/Sink`) и `headmorph-spike-source` (`Audio/Source`) с `node.virtual=true`, `node.autoconnect=false`, `node.dont-reconnect=true`, `target.delay-connect=true`, `node.passive=true`; `device.id` у обоих отсутствует.
 - `cpal::host_from_id(HostId::PipeWire)` (cpal 0.18.2) перечисляет узлы: собственный sink виден как output (в cpal он `Duplex`, т.е. поддерживает и input, и output), парный source — как input. `DeviceId` cpal в PipeWire-хосте — это `node.name`, по нему удобно сопоставлять устройство с узлом реестра.
 - Виртуальность по `device.id` определяется только через собственный реестр PipeWire: API cpal не отдаёт `device.id`. Кроме узлов из реестра cpal добавляет три синтетических устройства (`sink_default`, `input_default`, `output_default`), их нет в реестре — из списка физических выходов их надо исключать.
-- Самотест (`--self-test`): cpal output-поток играет тон 440 Гц в собственный виртуальный sink, cpal input-поток захватывает его с парного source на 48 кГц stereo F32. За 6 с: 283 callback / 289792 кадра, peak 0.2500, rms 0.1761 (тон 0.25 амплитуды → RMS ≈ 0.177). `pw-link -l` во время работы показывает только связи `pw_spike output → truephone-spike-sink` и `truephone-spike-source → pw_spike input`; связей с `Dummy-Driver`/железом нет.
+- Самотест (`--self-test`): cpal output-поток играет тон 440 Гц в собственный виртуальный sink, cpal input-поток захватывает его с парного source на 48 кГц stereo F32. За 6 с: 283 callback / 289792 кадра, peak 0.2500, rms 0.1761 (тон 0.25 амплитуды → RMS ≈ 0.177). `pw-link -l` во время работы показывает только связи `pw_spike output → headmorph-spike-sink` и `headmorph-spike-source → pw_spike input`; связей с `Dummy-Driver`/железом нет.
 - После выхода процесса узлы исчезают из реестра (`pw-cli ls Node` показывает только драйверы): время жизни узлов = время жизни контекста процесса.
-- Собственный sink исключается из кандидатов физического выхода: выбор `--output "TruePhone Spike Sink"` завершается ошибкой «no physical output matches», а не попыткой играть в себя.
+- Собственный sink исключается из кандидатов физического выхода: выбор `--output "HeadMorph Spike Sink"` завершается ошибкой «no physical output matches», а не попыткой играть в себя.
 - Для автоматического соединения cpal-потоков с target-узлом нужен работающий менеджер сессии (WirePlumber): без него потоки создаются, но `pw-link` не появляется. В песочнице WirePlumber запускался в том же `XDG_RUNTIME_DIR`.
 
 Проверено на системе Andy (2026-12-20):
@@ -92,24 +92,24 @@ crates/truephone-app/    # бинарник: PipeWire-бэкенд + трей
 
 ## Результаты этапа 4 (аудио-конвейер)
 
-Реализовано в `crates/truephone-app` (библиотека + CLI `truephone-app`):
+Реализовано в `crates/headmorph` (библиотека + CLI `headmorph`):
 
-- Конфиг `~/.config/truephone/config.toml` (`profile` — путь к TOML профиля, `output` — cpal device id физического выхода). Команды: `outputs`, `set-output <подстрока>`, `set-profile <profile.toml>`, `show-config`, `run`; `--config <path>` переопределяет путь.
-- Виртуальные узлы `truephone-sink`/`truephone-source` создаются при старте `run` и живут до выхода процесса; `Engine::start` проверяет их наличие и виртуальность до запуска обработки.
+- Конфиг `~/.config/headmorph/config.toml` (`profile` — путь к TOML профиля, `output` — cpal device id физического выхода). Команды: `outputs`, `set-output <подстрока>`, `set-profile <profile.toml>`, `show-config`, `run`; `--config <path>` переопределяет путь.
+- Виртуальные узлы `headmorph-sink`/`headmorph-source` создаются при старте `run` и живут до выхода процесса; `Engine::start` проверяет их наличие и виртуальность до запуска обработки.
 - Конвейер: cpal capture с виртуального source → SPSC ring (`SampleRing`, `AtomicU32`-сэмплы, без аллокаций) → `StereoProcessor` (два `StreamingConvolver` + preamp, обработка in-place, без аллокаций) → cpal playback на выбранный физический выход. Все потоки 48 кГц stereo F32.
 - Выбор выхода: `physical_outputs` исключает собственные узлы, синтетические `sink_default`/`input_default`/`output_default`, узлы без `device.id` и не-`Audio/Sink`; `set-output` сохраняет точный `node.name`, `run` проверяет его наличие среди физических выходов до старта.
 - Состояния: `Idle → Running → Idle` (стоп), `Running → Error(reason)` при пропаже выхода/ошибке потока, `Error → Idle` после выбора нового выхода; автопереключения нет (`state.rs`).
 - Найдено в песочнице: cpal PipeWire при исчезновении target-узла не вызывает error-callback — поток молча перестаёт получать буферы (input растёт, output стоит, ring переполняется). Поэтому `run` дополнительно опрашивает реестр PipeWire каждые 250 мс (`Engine::check_output`): исчезновение узла выбранного выхода переводит движок в `Error`, останавливает потоки и печатает предупреждение. cpal error-callback остаётся для ошибок потока (`DeviceNotAvailable`/`StreamInvalidated`/`UnsupportedConfig`); `Xrun` только считается.
-- Проверено в песочнице (приватный PipeWire + WirePlumber + fake sink `support.null-audio-sink` с `device.id=999`): `run` с профилем Denon→DT770 запустился, связи `truephone-source → truephone-app input` и `truephone-app output → fake_hw_sink` корректны, за прогон `input_frames=241664`, `output_frames=242688` (3 стартовых underrun, 0 dropped); тон 48 кГц, поданный в `truephone-sink`, доходит до `fake_hw_sink` (запись с monitor-портов `fake_hw_sink`: peak L 0.1875 / R 0.3884; за ~10 с `input_frames=481280`, `output_frames=481280`, underruns=3 только на старте, dropped=0, xruns=0); после уничтожения fake-выхода приложение напечатало warning, перешло в error и вышло с кодом 1, узлы исчезли; после пересоздания fake-выхода, `set-output` и повторного `run` связи и счётчики восстановились. Юнит-тесты: 25 в `truephone-app` (конфиг, стейт-машина, ring, процессор на тестовых каналах, фильтрация устройств, аргументы loopback, `engine::tests` с подменой источника/приёмника тестовыми буферами через `capture_block`/`playback_block` — тот же код, что в cpal-колбэках: совпадение с офлайн-свёрткой, underrun с тишиной и восстановлением, переполнение ring, ошибка процессора).
+- Проверено в песочнице (приватный PipeWire + WirePlumber + fake sink `support.null-audio-sink` с `device.id=999`): `run` с профилем Denon→DT770 запустился, связи `headmorph-source → headmorph input` и `headmorph output → fake_hw_sink` корректны, за прогон `input_frames=241664`, `output_frames=242688` (3 стартовых underrun, 0 dropped); тон 48 кГц, поданный в `headmorph-sink`, доходит до `fake_hw_sink` (запись с monitor-портов `fake_hw_sink`: peak L 0.1875 / R 0.3884; за ~10 с `input_frames=481280`, `output_frames=481280`, underruns=3 только на старте, dropped=0, xruns=0); после уничтожения fake-выхода приложение напечатало warning, перешло в error и вышло с кодом 1, узлы исчезли; после пересоздания fake-выхода, `set-output` и повторного `run` связи и счётчики восстановились. Юнит-тесты: 25 в `headmorph` (конфиг, стейт-машина, ring, процессор на тестовых каналах, фильтрация устройств, аргументы loopback, `engine::tests` с подменой источника/приёмника тестовыми буферами через `capture_block`/`playback_block` — тот же код, что в cpal-колбэках: совпадение с офлайн-свёрткой, underrun с тишиной и восстановлением, переполнение ring, ошибка процессора).
 - Найдено при прослушивании на реальном выходе UR22C и исправлено: `StreamingConvolver` при обновлении overlap не прибавлял сдвинутый старый overlap, поэтому хвосты FIR от предыдущих блоков терялись (энергия хвоста профиля 2048 отсчётов за пределами первого блока ≈ 1,6% → периодические щелчки каждые 256 сэмплов, 187,5 Гц). После исправления потоковый выход совпадает с офлайн-свёрткой (max diff 7,5e-9 на тестовом тоне 1 кГц), в спектре capture больше нет периодических выбросов на границах блоков; добавлен регрессионный тест `long_tail_from_earlier_blocks_survives_multiple_blocks`.
-- Остаточные щелчки на UR22C при здоровых счётчиках кольца: `pw-top` показал у выходного потока `truephone-app` BUSY 10.4 мс и ERR 12 (xruns), у `truephone-source` ERR 1. Замер на профиле 2048 отсчётов: неоптимизированная debug-сборка тратит 10.28 мс на блок 1024 кадра при бюджете кванта 21.33 мс (48% кванта; `--release` — 0.169 мс, `opt-level = 1` — 0.30 мс). Причина — debug-сборка не успевала в реальном времени; в `Cargo.toml` для dev-профиля задан `opt-level = 1`, в README добавлено пояснение и рекомендация `--release`.
-- Громкость физического выхода больше не выставляется на максимум ни при старте, ни при запуске коррекции; громкость `truephone-sink` приложением также не задаётся. При старте запоминается текущая громкость выбранного физического выхода (`wpctl get-volume`) и используется только при выходе из приложения (меню «Выход из приложения», SIGINT/SIGTERM, Drop `Engine`) для возврата к запомненному уровню. При смене выхода старый не восстанавливается, запоминается текущий уровень нового выхода.
-- Проверено на реальном железе (система Andy, 2026-12-20): системный звук идёт через `truephone-sink` → `truephone-app` → UR22C → Denon AH-D7200; выдёргивание UR22C останавливает воспроизведение с предупреждением и `state: error` без автопереключения; после подключения UR22C, `set-output` и повторного `run` конвейер работает. Политика громкости изменена 2026-12-20: максимум больше не выставляется, запомненный уровень возвращается только при выходе, регулировка — через окно со слайдером.
+- Остаточные щелчки на UR22C при здоровых счётчиках кольца: `pw-top` показал у выходного потока `headmorph` BUSY 10.4 мс и ERR 12 (xruns), у `headmorph-source` ERR 1. Замер на профиле 2048 отсчётов: неоптимизированная debug-сборка тратит 10.28 мс на блок 1024 кадра при бюджете кванта 21.33 мс (48% кванта; `--release` — 0.169 мс, `opt-level = 1` — 0.30 мс). Причина — debug-сборка не успевала в реальном времени; в `Cargo.toml` для dev-профиля задан `opt-level = 1`, в README добавлено пояснение и рекомендация `--release`.
+- Громкость физического выхода больше не выставляется на максимум ни при старте, ни при запуске коррекции; громкость `headmorph-sink` приложением также не задаётся. При старте запоминается текущая громкость выбранного физического выхода (`wpctl get-volume`) и используется только при выходе из приложения (меню «Выход из приложения», SIGINT/SIGTERM, Drop `Engine`) для возврата к запомненному уровню. При смене выхода старый не восстанавливается, запоминается текущий уровень нового выхода.
+- Проверено на реальном железе (система Andy, 2026-12-20): системный звук идёт через `headmorph-sink` → `headmorph` → UR22C → Denon AH-D7200; выдёргивание UR22C останавливает воспроизведение с предупреждением и `state: error` без автопереключения; после подключения UR22C, `set-output` и повторного `run` конвейер работает. Политика громкости изменена 2026-12-20: максимум больше не выставляется, запомненный уровень возвращается только при выходе, регулировка — через окно со слайдером.
 
 ## Результаты этапа 5 (трей и выбор моделей)
 
-- `profile::library`: список моделей строится автоматически по `*.csv` в `~/.local/share/truephone/measurements/` (или `measurements_dir`), модель = имя файла без расширения; пара моделей даёт FIR/preamp на лету, кэш — `~/.cache/truephone/profiles/<source>__<target>-<hash>.toml` (hash содержимого обеих кривых). `profile-gen` и CLI используют те же функции.
+- `profile::library`: список моделей строится автоматически по `*.csv` в `~/.local/share/headmorph/measurements/` (или `measurements_dir`), модель = имя файла без расширения; пара моделей даёт FIR/preamp на лету, кэш — `~/.cache/headmorph/profiles/<source>__<target>-<hash>.toml` (hash содержимого обеих кривых). `profile-gen` и CLI используют те же функции.
 - Конфиг: `source_model`, `target_model`, `output`, опционально `measurements_dir`; старое поле `profile` мигрирует в `source_model`/`target_model` при загрузке. CLI: `models`, `set-source`, `set-target`, `set-measurements-dir`, `set-profile` (ставит модели из TOML профиля), `outputs`, `set-output`, `show-config`, `run`, `tray`.
 - `Engine::new()` создаёт виртуальные узлы и живёт всё время работы трея; `Engine::start()` запускает потоки на существующих узлах, `stop()` останавливает; `Engine::available_outputs()` даёт список для меню.
 - `tray.rs` на `tray-icon` 0.28 с feature `ksni` (D-Bus StatusNotifierItem, без GTK): статус, «Запустить/Остановить», подменю «Выход», «Наушники», «Целевой звук», «Выход из приложения»; иконки-состояния (серый/зелёный/красный), подсказка, уведомления через `notify-rust`. «Остановить» переводит процессор в обход (StereoProcessor пропускает FIR, но сохраняет preamp-усиление профиля, поэтому переключение не меняет громкость; потоки не останавливаются); при смене выхода/моделей в трее потоки перезапускаются в том же режиме (обход или коррекция), а при «Остановлено» звук продолжает идти в новом выход без обработки. Ошибки старта/пропажи выхода переводят в `Error` и останавливают потоки, показывают уведомление и красную иконку. При пропаже выбранного физического выхода трей запоминает режим (коррекция/обход); когда тот же выход снова появляется в PipeWire, автоматически возобновляет потоки в том же режиме (на другой выход не переключается).
-- Проверено в контейнере: `models` и `run` с библиотекой из `tmp/headphone-measurements/autoeq-oratory1990` работают, профиль закэширован; `tray` в `dbus-run-session` зарегистрировал `org.kde.StatusNotifierItem-<pid>-1` без ошибок. Пункт меню «Громкость выхода…» запускает отдельный процесс `truephone-app volume-window --node-id <id> --description <...>`: окно GTK4 со слайдером 0–100% меняет громкость выбранного физического выхода через `wpctl set-volume`. Визуальная/интерактивная проверка окна на рабочем столе Andy — ожидается.
+- Проверено в контейнере: `models` и `run` с библиотекой из `tmp/headphone-measurements/autoeq-oratory1990` работают, профиль закэширован; `tray` в `dbus-run-session` зарегистрировал `org.kde.StatusNotifierItem-<pid>-1` без ошибок. Пункт меню «Громкость выхода…» запускает отдельный процесс `headmorph volume-window --node-id <id> --description <...>`: окно GTK4 со слайдером 0–100% меняет громкость выбранного физического выхода через `wpctl set-volume`. Визуальная/интерактивная проверка окна на рабочем столе Andy — ожидается.

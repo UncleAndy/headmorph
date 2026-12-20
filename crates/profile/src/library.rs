@@ -309,7 +309,7 @@ mod tests {
 
     #[test]
     fn scans_csv_models_sorted_and_ignores_other_files() {
-        let dir = std::env::temp_dir().join(format!("truephone-library-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("headmorph-library-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("dir must be created");
         fs::write(
@@ -329,7 +329,7 @@ mod tests {
     #[test]
     fn missing_directory_is_an_empty_library() {
         let dir =
-            std::env::temp_dir().join(format!("truephone-library-missing-{}", std::process::id()));
+            std::env::temp_dir().join(format!("headmorph-library-missing-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         assert!(list_models(&dir).expect("missing dir must scan").is_empty());
     }
@@ -337,7 +337,7 @@ mod tests {
     #[test]
     fn find_model_reports_available_names() {
         let dir =
-            std::env::temp_dir().join(format!("truephone-library-find-{}", std::process::id()));
+            std::env::temp_dir().join(format!("headmorph-library-find-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("dir must be created");
         fs::write(dir.join("Model A.csv"), "frequency,raw\n20,0\n").unwrap();

@@ -1,6 +1,6 @@
 [package]
 name = "dsp-core"
-description = "DSP primitives for TruePhone: FIR synthesis, magnitude response measurement and convolution"
+description = "DSP primitives for HeadMorph: FIR synthesis, magnitude response measurement and convolution"
 version.workspace = true
 edition.workspace = true
 authors.workspace = true

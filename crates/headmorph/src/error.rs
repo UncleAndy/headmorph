@@ -1,6 +1,6 @@
 use std::fmt;
 
-/// Error type shared by the TruePhone application modules.
+/// Error type shared by the HeadMorph application modules.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppError(String);
 

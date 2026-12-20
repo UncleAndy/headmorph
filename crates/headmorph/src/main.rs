@@ -194,6 +194,16 @@ fn command_set_model(config_path: &Path, model: &str, source: bool) -> AppResult
             dir.display()
         )));
     }
+    let other = if source {
+        config.target_model.as_str()
+    } else {
+        config.source_model.as_str()
+    };
+    if other == model {
+        return Err(AppError::new(format!(
+            "source and target models must differ: '{model}'"
+        )));
+    }
     headmorph::catalog::ensure_downloaded(&config, model)?;
     if source {
         config.source_model = model.to_string();

@@ -108,6 +108,11 @@ impl AppConfig {
                 "physical output is not configured; run: headmorph outputs; headmorph set-output <substring>",
             ));
         }
+        if self.source_model.trim() == self.target_model.trim() {
+            return Err(AppError::new(
+                "source headphones model and target sound model must differ",
+            ));
+        }
         Ok(())
     }
 
@@ -299,5 +304,20 @@ mod tests {
         assert_eq!(config.output, "out");
         assert!(config.profile.is_empty());
         let _ = fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn rejects_identical_source_and_target_models() {
+        let config = AppConfig {
+            source_model: "Denon AH-D7200".to_string(),
+            target_model: "Denon AH-D7200".to_string(),
+            output: "out".to_string(),
+            measurements_dir: String::new(),
+            profile: String::new(),
+        };
+        let error = config
+            .validate_for_run()
+            .expect_err("equal models must fail");
+        assert!(error.to_string().contains("must differ"), "{error}");
     }
 }

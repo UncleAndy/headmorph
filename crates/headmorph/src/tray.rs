@@ -257,6 +257,17 @@ impl TrayApp {
     }
 
     fn select_model(&mut self, model: String, source: bool) -> AppResult<()> {
+        let other = if source {
+            self.config.target_model.as_str()
+        } else {
+            self.config.source_model.as_str()
+        };
+        if other == model {
+            notify_error(&format!(
+                "Нельзя установить одну и ту же модель в оба поля: '{model}'"
+            ));
+            return Ok(());
+        }
         let same = if source {
             self.config.source_model == model
         } else {

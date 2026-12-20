@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use gtk::prelude::*;
 use gtk::{
-    Adjustment, Box as GtkBox, DropDown, GestureClick, Label, ListBox, Orientation,
+    Adjustment, Box as GtkBox, Button, DropDown, GestureClick, Label, ListBox, Orientation,
     PropertyExpression, Scale, ScrolledWindow, SearchEntry, Separator, StringList, StringObject,
     Window,
 };
@@ -72,6 +72,7 @@ fn set_dropdown_strings(dropdown: &DropDown, items: &[String], selected: Option<
 #[derive(Clone)]
 struct ModelPicker {
     container: GtkBox,
+    content: GtkBox,
     current_label: Label,
     search: SearchEntry,
     list: ListBox,
@@ -96,12 +97,26 @@ impl ModelPicker {
         scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
         let current_label = Label::new(Some("Сейчас: не выбрана"));
         current_label.set_xalign(0.0);
+        current_label.set_hexpand(true);
+
+        let content = GtkBox::new(Orientation::Vertical, 4);
+        content.append(&search);
+        content.append(&scroll);
+        content.set_visible(false);
+
+        let toggle = Button::with_label("…");
+        toggle.set_tooltip_text(Some("Показать или скрыть список моделей"));
+        toggle.set_valign(gtk::Align::Center);
+        let header = GtkBox::new(Orientation::Horizontal, 6);
+        header.append(&current_label);
+        header.append(&toggle);
+
         let container = GtkBox::new(Orientation::Vertical, 4);
-        container.append(&current_label);
-        container.append(&search);
-        container.append(&scroll);
+        container.append(&header);
+        container.append(&content);
         let picker = Self {
             container,
+            content,
             current_label,
             search,
             list,
@@ -138,7 +153,20 @@ impl ModelPicker {
             let _ = sender.send(event);
         });
         picker.list.add_controller(click);
+
+        let toggle_picker = picker.clone();
+        toggle.connect_clicked(move |_| {
+            let show = !toggle_picker.content.is_visible();
+            toggle_picker.content.set_visible(show);
+            if show {
+                toggle_picker.reveal_current();
+            }
+        });
         picker
+    }
+
+    fn collapse(&self) {
+        self.content.set_visible(false);
     }
 
     fn widget(&self) -> GtkBox {
@@ -315,7 +343,7 @@ impl SettingsWindow {
         let window = Window::builder()
             .title("HeadMorph — настройки")
             .default_width(560)
-            .default_height(720)
+            .default_height(520)
             .build();
         window.connect_close_request(|window| {
             window.hide();
@@ -369,7 +397,10 @@ impl SettingsWindow {
         root.append(&target_label);
         root.append(&target.widget());
 
-        window.set_child(Some(&root));
+        let scroller = ScrolledWindow::new();
+        scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        scroller.set_child(Some(&root));
+        window.set_child(Some(&scroller));
 
         let volume_updating = Rc::new(Cell::new(false));
         let volume_last = Rc::new(Cell::new(0_u32));
@@ -406,7 +437,9 @@ impl SettingsWindow {
     /// Shows and focuses the window, revealing the currently selected models.
     pub fn present(&self) {
         self.source.clear_filter_and_reveal();
+        self.source.collapse();
         self.target.clear_filter_and_reveal();
+        self.target.collapse();
         self.window.present();
     }
 

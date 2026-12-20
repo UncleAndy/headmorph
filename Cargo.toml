@@ -26,6 +26,7 @@ pipewire = "0.10"
 tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
 notify-rust = "4.19"
 signal-hook = "0.3"
+gtk4 = "0.11"
 
 [workspace.lints.rust]
 unsafe_code = "deny"

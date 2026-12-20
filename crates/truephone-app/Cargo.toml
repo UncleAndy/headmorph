@@ -16,5 +16,6 @@ notify-rust.workspace = true
 profile = { path = "../profile" }
 serde.workspace = true
 signal-hook.workspace = true
+gtk4.workspace = true
 tray-icon.workspace = true
 toml.workspace = true

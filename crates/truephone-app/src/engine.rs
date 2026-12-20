@@ -212,7 +212,8 @@ impl Engine {
         Ok(engine)
     }
 
-    fn node_id(&self, name: &str) -> AppResult<Option<u32>> {
+    /// Node id of a physical output by its PipeWire node name.
+    pub fn output_node_id(&self, name: &str) -> AppResult<Option<u32>> {
         let nodes = self.nodes.collect_nodes()?;
         Ok(nodes
             .iter()
@@ -222,50 +223,33 @@ impl Engine {
             .map(|node| node.id))
     }
 
-    fn virtual_sink_id(&self) -> AppResult<Option<u32>> {
-        let nodes = self.nodes.collect_nodes()?;
-        Ok(nodes
-            .iter()
-            .find(|node| node.name == SINK_NAME)
-            .map(|node| node.id))
-    }
-
     fn wpctl(&self, args: &[String]) -> AppResult<String> {
         crate::volume::run_wpctl_with_pump(args, || self.nodes.pump(Duration::from_millis(10)))
     }
 
-    /// Remembers the current volume of the configured physical output and gives the
-    /// virtual sink the same level so switching system output keeps the listening level.
+    /// Remembers the current physical output volume for restoration on exit.
+    ///
+    /// Does not change any volume: all in-session adjustment happens through
+    /// the volume window, and the remembered level is used only on exit.
     pub fn remember_output_volume(&mut self, config: &AppConfig) -> AppResult<()> {
         if config.output.trim().is_empty() {
             return Ok(());
         }
-        let Some(node_id) = self.node_id(&config.output)? else {
+        let Some(node_id) = self.output_node_id(&config.output)? else {
             return Ok(());
         };
         let output = self.wpctl(&["get-volume".to_string(), node_id.to_string()])?;
-        let volume: f32 = output
-            .split_whitespace()
-            .nth(1)
-            .and_then(|value| value.parse().ok())
-            .ok_or_else(|| AppError::new(format!("cannot parse wpctl volume: {output}")))?;
+        let volume = crate::volume::parse_wpctl_volume(&output)?;
         self.saved_output = Some((config.output.clone(), volume));
-        if let Some(sink_id) = self.virtual_sink_id()? {
-            let _ = self.wpctl(&[
-                "set-volume".to_string(),
-                sink_id.to_string(),
-                format!("{volume:.6}"),
-            ])?;
-        }
         Ok(())
     }
 
-    /// Restores the remembered volume to the physical output (idempotent).
+    /// Restores the remembered volume to the physical output (idempotent, exit only).
     pub fn restore_output_volume(&mut self) -> AppResult<()> {
         let Some((output_name, volume)) = self.saved_output.take() else {
             return Ok(());
         };
-        if let Some(node_id) = self.node_id(&output_name)? {
+        if let Some(node_id) = self.output_node_id(&output_name)? {
             self.wpctl(&[
                 "set-volume".to_string(),
                 node_id.to_string(),
@@ -346,17 +330,6 @@ impl Engine {
                     config.output
                 ))
             })?;
-        if let Some(node) = output_entry.node.as_ref() {
-            let node_id = node.id;
-            // Run wpctl off the main thread: WirePlumber needs this client's
-            // PipeWire main loop to keep running while it handles the request.
-            std::thread::spawn(move || {
-                if let Err(error) = crate::volume::maximize_output_volume(node_id) {
-                    eprintln!("warning: failed to set output volume to maximum: {error}");
-                }
-            });
-        }
-
         let input_config = select_config(&source_entry.device, true, SAMPLE_RATE_HZ)?;
         let output_config = select_config(&output_entry.device, false, SAMPLE_RATE_HZ)?;
 

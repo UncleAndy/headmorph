@@ -14,6 +14,14 @@
         pkgConfigPath = pkgs.lib.makeSearchPath "lib/pkgconfig" [
           pkgs.pipewire.dev
           pkgs.alsa-lib.dev
+          pkgs.gtk4.dev
+          pkgs.glib.dev
+          pkgs.pango.dev
+          pkgs.cairo.dev
+          pkgs.gdk-pixbuf.dev
+          pkgs.graphene.dev
+          pkgs.harfbuzz.dev
+          pkgs.vulkan-headers
         ];
       in {
         devShells.default = pkgs.mkShell {
@@ -32,6 +40,7 @@
             glibc.dev
             alsa-lib
             pipewire
+            gtk4
           ];
 
           PKG_CONFIG_PATH = pkgConfigPath;
@@ -40,6 +49,7 @@
           LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [
             pkgs.alsa-lib
             pkgs.pipewire
+            pkgs.gtk4
           ];
         };
       });

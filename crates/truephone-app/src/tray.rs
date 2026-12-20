@@ -1,6 +1,7 @@
 //! Stage 5 tray GUI: Start/Stop, output/model selection, state icon and notifications.
 
 use std::path::PathBuf;
+use std::process::Child;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -15,6 +16,7 @@ use crate::models::{model_names, resolve_profile};
 use crate::state::AppState;
 
 const MENU_ID_START_STOP: &str = "start-stop";
+const MENU_ID_VOLUME: &str = "volume-window";
 const MENU_ID_QUIT: &str = "quit";
 
 struct TrayApp {
@@ -26,6 +28,7 @@ struct TrayApp {
     last_output_check: Instant,
     last_menu_refresh: Instant,
     last_stats: Instant,
+    volume_window: Option<Child>,
 }
 
 /// Runs the tray application until the user chooses Quit.
@@ -46,6 +49,7 @@ pub fn run_tray(config_path: PathBuf) -> AppResult<()> {
         last_output_check: Instant::now(),
         last_menu_refresh: Instant::now(),
         last_stats: Instant::now(),
+        volume_window: None,
     };
     app.refresh()?;
 
@@ -55,6 +59,7 @@ pub fn run_tray(config_path: PathBuf) -> AppResult<()> {
     let _ = signal_hook::flag::register(signal_hook::consts::SIGTERM, terminate.clone());
     loop {
         if terminate.load(Ordering::Relaxed) {
+            app.close_volume_window();
             app.engine.restore_output_volume()?;
             return Ok(());
         }
@@ -116,8 +121,15 @@ impl TrayApp {
 
     fn handle_menu_event(&mut self, id: &str) -> AppResult<bool> {
         if id == MENU_ID_QUIT {
+            self.close_volume_window();
             self.engine.restore_output_volume()?;
             return Ok(true);
+        }
+        if id == MENU_ID_VOLUME {
+            if let Err(error) = self.open_volume_window() {
+                notify_error(&format!("Не удалось открыть окно громкости: {error}"));
+            }
+            return Ok(false);
         }
         if id == MENU_ID_START_STOP {
             if matches!(self.engine.state(), AppState::Running) {
@@ -130,9 +142,6 @@ impl TrayApp {
         }
         if let Some(output) = id.strip_prefix("output:") {
             if self.config.output != output {
-                if let Err(error) = self.engine.restore_output_volume() {
-                    eprintln!("warning: failed to restore output volume: {error}");
-                }
                 self.config.output = output.to_string();
                 if let Err(error) = self.engine.remember_output_volume(&self.config) {
                     eprintln!("warning: failed to remember output volume: {error}");
@@ -205,6 +214,49 @@ impl TrayApp {
                 self.refresh()?;
             }
         }
+        Ok(())
+    }
+
+    fn close_volume_window(&mut self) {
+        if let Some(mut child) = self.volume_window.take() {
+            if child.try_wait().ok().flatten().is_none() {
+                let _ = child.kill();
+            }
+            let _ = child.wait();
+        }
+    }
+
+    fn open_volume_window(&mut self) -> AppResult<()> {
+        if let Some(child) = self.volume_window.as_mut() {
+            if child.try_wait().ok().flatten().is_none() {
+                return Ok(());
+            }
+            self.volume_window = None;
+        }
+        let Some(node_id) = self.engine.output_node_id(&self.config.output)? else {
+            return Err(AppError::new(format!(
+                "selected physical output '{}' is not available",
+                self.config.output
+            )));
+        };
+        let description = self
+            .engine
+            .available_outputs()?
+            .into_iter()
+            .find(|(id, _)| id == &self.config.output)
+            .map(|(_, description)| description)
+            .unwrap_or_else(|| self.config.output.clone());
+        let executable = std::env::current_exe()
+            .map_err(|error| AppError::new(format!("failed to resolve executable: {error}")))?;
+        let child = std::process::Command::new(executable)
+            .arg("volume-window")
+            .arg("--node-id")
+            .arg(node_id.to_string())
+            .arg("--description")
+            .arg(description)
+            .spawn()
+            .map_err(|error| AppError::new(format!("failed to open volume window: {error}")))?;
+        self.volume_window = Some(child);
         Ok(())
     }
 
@@ -309,6 +361,9 @@ fn build_menu(
             .map_err(|error| AppError::new(format!("menu error: {error}")))?;
     }
     menu.append(&output_submenu)
+        .map_err(|error| AppError::new(format!("menu error: {error}")))?;
+    let volume_item = MenuItem::with_id(MENU_ID_VOLUME, "Громкость выхода…", true, None);
+    menu.append(&volume_item)
         .map_err(|error| AppError::new(format!("menu error: {error}")))?;
 
     let source_submenu = model_submenu("Наушники", config.source_model.as_str(), "source", models);
@@ -426,5 +481,11 @@ fn notify_error(message: &str) {
         .show()
     {
         eprintln!("warning: failed to show notification: {error}");
+    }
+}
+
+impl Drop for TrayApp {
+    fn drop(&mut self) {
+        self.close_volume_window();
     }
 }

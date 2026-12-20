@@ -6,31 +6,50 @@ use std::time::{Duration, Instant};
 
 use crate::error::{AppError, AppResult};
 
-/// Sets the PipeWire node of the selected physical output to maximum volume.
-///
-/// The system volume slider controls whichever sink is the default (the
-/// virtual TruePhone sink while the application is running), so the physical
-/// output keeps its previously stored volume. Raising it at start prevents a
-/// hidden attenuation below the application's preamp.
-pub fn maximize_output_volume(node_id: u32) -> AppResult<()> {
-    maximize_with("wpctl", node_id)
+/// Parses the level from `wpctl get-volume` output (`Volume: 0.42 [MUTED]`).
+pub fn parse_wpctl_volume(output: &str) -> AppResult<f32> {
+    output
+        .split_whitespace()
+        .nth(1)
+        .and_then(|value| value.parse::<f32>().ok())
+        .filter(|value| value.is_finite() && *value >= 0.0)
+        .ok_or_else(|| AppError::new(format!("cannot parse wpctl volume: {output}")))
 }
 
-fn maximize_with(program: &str, node_id: u32) -> AppResult<()> {
+/// Reads the current linear volume of a PipeWire node.
+pub fn get_output_volume(node_id: u32) -> AppResult<f32> {
+    let output = run_wpctl_sync("wpctl", &["get-volume", &node_id.to_string()])?;
+    parse_wpctl_volume(&output)
+}
+
+/// Sets the linear volume of a PipeWire node (0.0..=1.0).
+pub fn set_output_volume(node_id: u32, volume: f32) -> AppResult<()> {
+    if !volume.is_finite() || !(0.0..=1.0).contains(&volume) {
+        return Err(AppError::new(format!(
+            "output volume {volume} is outside 0.0..=1.0"
+        )));
+    }
     let node = node_id.to_string();
+    let value = format!("{volume:.4}");
+    run_wpctl_sync("wpctl", &["set-volume", &node, &value])?;
+    Ok(())
+}
+
+fn run_wpctl_sync(program: &str, args: &[&str]) -> AppResult<String> {
     let output = Command::new(program)
-        .args(["set-volume", node.as_str(), "1.0"])
+        .args(args)
         .output()
         .map_err(|error| AppError::new(format!("failed to run {program}: {error}")))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         return Err(AppError::new(format!(
-            "{program} set-volume {node} 1.0 failed ({}): {}",
+            "{program} {} failed ({}): {}",
+            args.join(" "),
             output.status,
             stderr.trim()
         )));
     }
-    Ok(())
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
 /// Runs `wpctl` with arguments while pumping the caller's PipeWire main loop.
@@ -77,13 +96,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn parses_volume_output_and_rejects_garbage() {
+        assert!((parse_wpctl_volume("Volume: 0.42 [MUTED]\n").unwrap() - 0.42).abs() < 1.0e-6);
+        assert!(parse_wpctl_volume("Volume: nope\n").is_err());
+    }
+
+    #[test]
+    fn set_volume_rejects_out_of_range_values() {
+        assert!(set_output_volume(1, -0.1).is_err());
+        assert!(set_output_volume(1, 1.1).is_err());
+        assert!(set_output_volume(1, f32::NAN).is_err());
+    }
+
+    #[test]
     fn reports_missing_wpctl() {
-        let error = maximize_with("/nonexistent/wpctl", 78).expect_err("must fail");
+        let error =
+            run_wpctl_sync("/nonexistent/wpctl", &["get-volume", "78"]).expect_err("must fail");
         assert!(error.to_string().contains("failed to run"));
     }
 
     #[test]
     fn accepts_successful_command() {
-        maximize_with("true", 78).expect("true must be accepted as a stand-in command");
+        run_wpctl_sync("true", &["set-volume", "78", "0.5"])
+            .expect("true must be accepted as a stand-in command");
     }
 }

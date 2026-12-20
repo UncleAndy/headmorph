@@ -252,6 +252,12 @@ impl TrayApp {
             }
             SettingsEvent::SourceSelected(model) => self.select_model(model, true)?,
             SettingsEvent::TargetSelected(model) => self.select_model(model, false)?,
+            SettingsEvent::TapsChanged(taps) => {
+                if self.config.fir_taps != taps {
+                    self.config.fir_taps = taps;
+                    self.config_changed()?;
+                }
+            }
         }
         Ok(())
     }

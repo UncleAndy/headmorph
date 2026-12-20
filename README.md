@@ -13,14 +13,14 @@ system audio
 PipeWire virtual sink (loopback node owned by HeadMorph)
     |
     v
-cpal capture -> dsp-core FIR (2048 taps @ 48 kHz, min-phase) -> cpal playback
+cpal capture -> dsp-core FIR (2048/4096/8192 taps @ 48 kHz, min-phase; 2048 default) -> cpal playback
                                                                    |
                                                                    v
                                                     selected physical output
 ```
 
 - Tonal correction only: no room, HRTF/BRIR, crossfeed, or DAW plugin. Linux uses PipeWire virtual nodes; Windows/macOS builds use cpal default host plus an external virtual audio cable.
-- The filter is a minimum-phase FIR of 2048 taps at 48 kHz, synthesized offline from `G(f) = L_DT770(f) - L_Denon(f)` on a common log-frequency grid with 1/3-octave smoothing, clamped to +/-12 dB. Preamp is `-(max G + 1 dB)`.
+- The filter is a minimum-phase FIR at 48 kHz, synthesized offline from `G(f) = L_DT770(f) - L_Denon(f)` on a common log-frequency grid with 1/3-octave smoothing, clamped to +/-12 dB. Default length is 2048 taps; the settings window and `profile-gen --taps` also offer 4096/8192 for better low-frequency accuracy at higher CPU cost. Preamp is `-(max G + 1 dB)`.
 - The correction profile is data: a TOML file with provenance (source, rig, date), sample rate, FIR coefficients, preamp and a licensing note.
 
 ## Layout
@@ -49,7 +49,7 @@ nix develop --command cargo test
 nix develop --command cargo build
 ```
 
-The dev profile uses `opt-level = 1`: the streaming FIR convolution must finish well inside the PipeWire quantum, and a fully unoptimized debug build overran it and caused xruns/clicks. Use `--release` for playback when convenient.
+The selectable FIR length defaults to 2048 taps; 4096/8192 target low-frequency accuracy below ~100 Hz and increase convolution CPU roughly ×2/×4 (the minimum-phase processing latency stays 256 samples). The dev profile uses `opt-level = 1`: the streaming FIR convolution must finish well inside the PipeWire quantum, and a fully unoptimized debug build overran it and caused xruns/clicks. Use `--release` for playback when convenient.
 
 ## Cross-platform builds (Windows and macOS)
 
@@ -86,9 +86,9 @@ The output is a 32-bit float WAV with the preamp applied.
 
 ## Application (stages 4-5)
 
-`headmorph` reads `~/.config/headmorph/config.toml` (`source_model`, `target_model`, `output`, optional `measurements_dir`). Use `--config <path>` to override the config path. An old stage-4 `profile = "..."` config is migrated on load to the source/target model names from that profile.
+`headmorph` reads `~/.config/headmorph/config.toml` (`source_model`, `target_model`, `output`, optional `measurements_dir`, `fir_taps` = 2048/4096/8192, default 2048). Use `--config <path>` to override the config path. An old stage-4 `profile = "..."` config is migrated on load to the source/target model names from that profile.
 
-Headphone models come from the bundled catalog (`crates/headmorph/data/models.csv`, columns `model;url`, 522 headphone measurements from AutoEq/oratory1990 over-ear) plus any additional `Name.csv` (`frequency,raw`) files in the local measurement library (`~/.local/share/headmorph/measurements/` by default; change it with `set-measurements-dir` or `measurements_dir`). `models` lists all catalog models and local files. When a catalog model is selected in the tray menu (or with `set-source`/`set-target`) and its CSV is not present locally, HeadMorph downloads it with `curl` into `~/.local/share/headmorph/measurements/<Model>.csv`, validates the CSV and uses it for correction. A pair profile is synthesized on demand and cached under `~/.cache/headmorph/profiles/` with a content hash of both CSVs.
+Headphone models come from the bundled catalog (`crates/headmorph/data/models.csv`, columns `model;url`, 522 headphone measurements from AutoEq/oratory1990 over-ear) plus any additional `Name.csv` (`frequency,raw`) files in the local measurement library (`~/.local/share/headmorph/measurements/` by default; change it with `set-measurements-dir` or `measurements_dir`). `models` lists all catalog models and local files. When a catalog model is selected in the tray menu (or with `set-source`/`set-target`) and its CSV is not present locally, HeadMorph downloads it with `curl` into `~/.local/share/headmorph/measurements/<Model>.csv`, validates the CSV and uses it for correction. A pair profile is synthesized on demand and cached under `~/.cache/headmorph/profiles/` with a content hash of both CSVs and the selected FIR length (`fir_taps`).
 
 ```sh
 mkdir -p ~/.local/share/headmorph/measurements
@@ -106,7 +106,7 @@ nix develop --command cargo run -p headmorph -- tray    # tray GUI
 
 `run` creates the virtual loopback pair (`headmorph-sink` / `headmorph-source`), captures from the virtual source, applies the selected pair's profile through a 256-sample-latency streaming FIR, and plays to the selected physical output at 48 kHz stereo F32. Select `HeadMorph Virtual Sink` as the system output to route system audio through the app. If the selected output disappears, playback stops with a warning and exit code 1; there is no automatic switch to another output. Physical output volume is not changed automatically: the level is remembered at startup and restored on exit, while in-session adjustment is done in the unified `Настройки…` GTK4 window (0–100% slider). When the same selected physical output reconnects, playback resumes automatically (no auto-switch to a different output).
 
-`tray` runs the tray icon (`tray-icon` with the `ksni` backend): status line, `Запустить/Остановить`, `Настройки…`, `Выход из приложения`. `Настройки…` opens the unified GTK4 settings window inside the tray process: it contains the physical output selector, the output volume slider (0–100%), and source/target model pickers (`Наушники` and `Целевой звук`, all catalog models plus local CSVs, each with a search field). A missing catalog CSV is downloaded on selection and the pair profile is rebuilt; choices are saved to config. Icon colours: grey idle, green running, red error; errors also trigger a desktop notification (`notify-rust`). Virtual nodes live for the whole tray process and, when a physical output is selected, capture/playback starts immediately in bypass mode: in the stopped state the FIR is skipped but the profile preamp gain is still applied, so toggling `Запустить`/`Остановить` does not jump in loudness; `Запустить` enables correction and `Остановить` disables only tonal correction without stopping audio. Tone correction direction is `G(f) = target(f) - source(f)` (the model in `Наушники` is corrected toward `Целевой звук`; `source → target`). If the selected output disappears, the tray remembers the mode and automatically resumes when the same output returns.
+`tray` runs the tray icon (`tray-icon` with the `ksni` backend): status line, `Запустить/Остановить`, `Настройки…`, `Выход из приложения`. `Настройки…` opens the unified GTK4 settings window inside the tray process: it contains the physical output selector, the output volume slider (0–100%), the FIR length selector (2048/4096/8192 taps; default 2048), and source/target model pickers (`Наушники` and `Целевой звук`, all catalog models plus local CSVs, each with a search field). A missing catalog CSV is downloaded on selection and the pair profile is rebuilt; choices are saved to config. Icon colours: grey idle, green running, red error; errors also trigger a desktop notification (`notify-rust`). Virtual nodes live for the whole tray process and, when a physical output is selected, capture/playback starts immediately in bypass mode: in the stopped state the FIR is skipped but the profile preamp gain is still applied, so toggling `Запустить`/`Остановить` does not jump in loudness; `Запустить` enables correction and `Остановить` disables only tonal correction without stopping audio. Tone correction direction is `G(f) = target(f) - source(f)` (the model in `Наушники` is corrected toward `Целевой звук`; `source → target`). If the selected output disappears, the tray remembers the mode and automatically resumes when the same output returns.
 
 ## PipeWire spike (stage 3)
 

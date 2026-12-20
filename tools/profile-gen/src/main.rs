@@ -16,6 +16,8 @@ use profile::{
 const TOLERANCE_DB: f64 = 1.0;
 const VERIFY_MIN_HZ: f64 = 100.0;
 const VERIFY_MAX_HZ: f64 = 10_000.0;
+const LOW_VERIFY_MIN_HZ: f64 = 20.0;
+const LOW_VERIFY_MAX_HZ: f64 = 100.0;
 const DEFAULT_PROVENANCE_SOURCE: &str =
     "oratory1990 via AutoEq (measurements/oratory1990/data/over-ear)";
 const DEFAULT_PROVENANCE_RIG: &str =
@@ -75,7 +77,7 @@ fn run(args: &[String]) -> CliResult<()> {
 
 fn print_help() {
     println!(
-        "profile-gen {version}\n\nUsage:\n  profile-gen build --source-csv <CSV> --target-csv <CSV> --out <TOML> [options]\n  profile-gen apply --profile <TOML> --input <WAV> --output <WAV>\n  profile-gen --help | --version\n\nBuild options:\n  --id <ID>                 profile id (default: <source>-to-<target>)\n  --source-model <NAME>     model being corrected (default: source CSV file stem)\n  --target-model <NAME>     target model (default: target CSV file stem)\n  --provenance-source <TEXT>\n  --provenance-rig <TEXT>\n  --provenance-date <TEXT>\n\nThe filter is 2048 taps at 48 kHz, minimum-phase FIR, preamp = -(max gain + 1 dB).\nGeneration fails if the filter magnitude response misses the already smoothed\ntarget by more than 1.0 dB between 100 Hz and 10 kHz.",
+        "profile-gen {version}\n\nUsage:\n  profile-gen build --source-csv <CSV> --target-csv <CSV> --out <TOML> [options]\n  profile-gen apply --profile <TOML> --input <WAV> --output <WAV>\n  profile-gen --help | --version\n\nBuild options:\n  --id <ID>                 profile id (default: <source>-to-<target>)\n  --source-model <NAME>     model being corrected (default: source CSV file stem)\n  --target-model <NAME>     target model (default: target CSV file stem)\n  --provenance-source <TEXT>\n  --provenance-rig <TEXT>\n  --provenance-date <TEXT>\n  --taps <2048|4096|8192>   FIR length (default: 2048)\n\nThe filter is a minimum-phase FIR at 48 kHz (2048 taps by default), preamp = -(max gain + 1 dB).\nGeneration fails if the filter magnitude response misses the already smoothed\ntarget by more than 1.0 dB between 100 Hz and 10 kHz.\nThe 20-100 Hz response error is printed as a diagnostic and does not affect acceptance.",
         version = env!("CARGO_PKG_VERSION")
     );
 }
@@ -120,6 +122,7 @@ struct BuildOptions {
     provenance_source: Option<String>,
     provenance_rig: Option<String>,
     provenance_date: Option<String>,
+    taps: Option<String>,
 }
 
 impl BuildOptions {
@@ -146,6 +149,7 @@ impl BuildOptions {
                 "--provenance-date" => {
                     set_once(&mut options.provenance_date, "--provenance-date", value)?;
                 }
+                "--taps" => set_once(&mut options.taps, "--taps", value)?,
                 other => {
                     return Err(CliError::new(format!(
                         "unknown option '{other}' for build (try --help)"
@@ -200,15 +204,18 @@ fn build(args: &[String]) -> CliResult<()> {
     let target = Measurement::parse_csv(&target_text)
         .map_err(|error| CliError::new(format!("{}: {error}", target_csv.display())))?;
 
+    let taps = parse_taps(options.taps.as_deref())?;
     let curve = correction_curve(&source, &target);
     let coefficients = dsp_core::design_minimum_phase_fir(
         &curve.frequencies_hz,
         &curve.gain_db,
         SAMPLE_RATE_HZ,
-        FIR_TAPS,
+        taps,
     )
     .map_err(|error| CliError::new(format!("FIR synthesis failed: {error}")))?;
     let response_error_db = max_response_error_db(&coefficients, &curve);
+    let low_frequency_error_db =
+        max_response_error_in_range_db(&coefficients, &curve, LOW_VERIFY_MIN_HZ, LOW_VERIFY_MAX_HZ);
     if response_error_db > TOLERANCE_DB {
         return Err(CliError::new(format!(
             "filter misses target by {response_error_db:.3} dB; tolerance is ±{TOLERANCE_DB:.1} dB between {VERIFY_MIN_HZ:.0} Hz and {VERIFY_MAX_HZ:.0} Hz"
@@ -251,7 +258,7 @@ fn build(args: &[String]) -> CliResult<()> {
         },
         filter: FirFilter {
             kind: FilterKind::MinimumPhaseFir,
-            taps: FIR_TAPS,
+            taps,
             preamp_db: curve.preamp_db,
             coefficients,
         },
@@ -282,7 +289,25 @@ fn build(args: &[String]) -> CliResult<()> {
     println!(
         "max response error: {response_error_db:.3} dB (tolerance +-{TOLERANCE_DB:.1} dB, {VERIFY_MIN_HZ:.0}-{VERIFY_MAX_HZ:.0} Hz)"
     );
+    println!(
+        "low-frequency response error (diagnostic, {LOW_VERIFY_MIN_HZ:.0}-{LOW_VERIFY_MAX_HZ:.0} Hz): {low_frequency_error_db:.3} dB"
+    );
     Ok(())
+}
+
+fn parse_taps(raw: Option<&str>) -> CliResult<usize> {
+    let taps = match raw {
+        Some(value) => value
+            .parse::<usize>()
+            .map_err(|error| CliError::new(format!("invalid --taps '{value}': {error}")))?,
+        None => FIR_TAPS,
+    };
+    if !profile::is_supported_fir_taps(taps) {
+        return Err(CliError::new(format!(
+            "--taps must be one of 2048, 4096, 8192 (got {taps})"
+        )));
+    }
+    Ok(taps)
 }
 
 fn apply(args: &[String]) -> CliResult<()> {
@@ -430,6 +455,15 @@ fn read_samples<R: Read + Seek>(reader: &mut WavReader<R>, spec: &WavSpec) -> Cl
 }
 
 fn max_response_error_db(coefficients: &[f64], curve: &CorrectionCurve) -> f64 {
+    max_response_error_in_range_db(coefficients, curve, VERIFY_MIN_HZ, VERIFY_MAX_HZ)
+}
+
+fn max_response_error_in_range_db(
+    coefficients: &[f64],
+    curve: &CorrectionCurve,
+    min_hz: f64,
+    max_hz: f64,
+) -> f64 {
     let response = dsp_core::magnitude_response_db(
         coefficients,
         f64::from(SAMPLE_RATE_HZ),
@@ -441,7 +475,7 @@ fn max_response_error_db(coefficients: &[f64], curve: &CorrectionCurve) -> f64 {
         .iter()
         .zip(response.iter().zip(curve.gain_db.iter()))
     {
-        if (VERIFY_MIN_HZ..=VERIFY_MAX_HZ).contains(&frequency_hz) {
+        if (min_hz..=max_hz).contains(&frequency_hz) {
             max_error = max_error.max((measured_db - target_db).abs());
         }
     }
@@ -481,6 +515,15 @@ fn slug(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_only_supported_tap_counts() {
+        assert_eq!(parse_taps(None).expect("default"), FIR_TAPS);
+        assert_eq!(parse_taps(Some("4096")).expect("4096"), 4_096);
+        assert_eq!(parse_taps(Some("8192")).expect("8192"), 8_192);
+        assert!(parse_taps(Some("1024")).is_err());
+        assert!(parse_taps(Some("abc")).is_err());
+    }
 
     #[test]
     fn slugifies_model_names() {

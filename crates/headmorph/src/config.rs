@@ -6,8 +6,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
 
+fn default_fir_taps() -> usize {
+    profile::FIR_TAPS
+}
+
 /// Persistent HeadMorph configuration stored in `~/.config/headmorph/config.toml`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppConfig {
     /// Model being corrected (CSV stem in the measurement library).
@@ -25,12 +29,41 @@ pub struct AppConfig {
     /// Legacy stage-4 profile path, read only to migrate old configs on load.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub profile: String,
+    /// FIR length for generated correction profiles: 2048, 4096 or 8192 taps.
+    #[serde(default = "default_fir_taps")]
+    pub fir_taps: usize,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            source_model: String::new(),
+            target_model: String::new(),
+            output: String::new(),
+            measurements_dir: String::new(),
+            profile: String::new(),
+            fir_taps: default_fir_taps(),
+        }
+    }
 }
 
 impl AppConfig {
+    fn validate_fir_taps(&self) -> AppResult<()> {
+        if profile::is_supported_fir_taps(self.fir_taps) {
+            return Ok(());
+        }
+        Err(AppError::new(format!(
+            "fir_taps must be one of 2048, 4096, 8192 (got {})",
+            self.fir_taps
+        )))
+    }
+
     /// Parses a configuration from TOML text.
     pub fn from_toml_str(text: &str) -> AppResult<Self> {
-        toml::from_str(text).map_err(|error| AppError::new(format!("invalid config: {error}")))
+        let config: Self = toml::from_str(text)
+            .map_err(|error| AppError::new(format!("invalid config: {error}")))?;
+        config.validate_fir_taps()?;
+        Ok(config)
     }
 
     /// Serializes the configuration as pretty TOML.
@@ -93,6 +126,7 @@ impl AppConfig {
 
     /// Checks that models and a physical output are configured.
     pub fn validate_for_run(&self) -> AppResult<()> {
+        self.validate_fir_taps()?;
         if self.source_model.trim().is_empty() {
             return Err(AppError::new(
                 "source headphones model is not configured; run: headmorph models; headmorph set-source <model>",
@@ -213,6 +247,7 @@ mod tests {
             output: "alsa_output.usb-test.analog-stereo".to_string(),
             measurements_dir: String::new(),
             profile: String::new(),
+            fir_taps: 4_096,
         };
         let text = config.to_toml_string().expect("serialization must succeed");
         let parsed = AppConfig::from_toml_str(&text).expect("parsing must succeed");
@@ -235,6 +270,25 @@ mod tests {
     }
 
     #[test]
+    fn fir_taps_defaults_to_2048_for_old_configs() {
+        let parsed = AppConfig::from_toml_str("output = \"out\"\n").expect("old config");
+        assert_eq!(parsed.fir_taps, profile::FIR_TAPS);
+    }
+
+    #[test]
+    fn rejects_unsupported_fir_taps() {
+        assert!(AppConfig::from_toml_str("fir_taps = 1024\n").is_err());
+        let mut config = AppConfig {
+            source_model: "Source".to_string(),
+            target_model: "Target".to_string(),
+            output: "out".to_string(),
+            ..AppConfig::default()
+        };
+        config.fir_taps = 1234;
+        assert!(config.validate_for_run().is_err());
+    }
+
+    #[test]
     fn validate_for_run_requires_models_and_output() {
         let empty = AppConfig::default();
         assert!(empty.validate_for_run().is_err());
@@ -244,6 +298,7 @@ mod tests {
             output: String::new(),
             measurements_dir: String::new(),
             profile: String::new(),
+            fir_taps: profile::FIR_TAPS,
         };
         assert!(no_output.validate_for_run().is_err());
         let complete = AppConfig {
@@ -252,6 +307,7 @@ mod tests {
             output: "alsa_output.test".to_string(),
             measurements_dir: String::new(),
             profile: String::new(),
+            fir_taps: profile::FIR_TAPS,
         };
         assert!(complete.validate_for_run().is_ok());
     }
@@ -267,6 +323,7 @@ mod tests {
             output: "alsa_output.test".to_string(),
             measurements_dir: String::new(),
             profile: String::new(),
+            fir_taps: profile::FIR_TAPS,
         };
         config.save(&path).expect("save must succeed");
         let loaded = AppConfig::load_or_default(&path).expect("load must succeed");
@@ -332,6 +389,7 @@ mod tests {
             output: "out".to_string(),
             measurements_dir: String::new(),
             profile: String::new(),
+            fir_taps: profile::FIR_TAPS,
         };
         let error = config
             .validate_for_run()

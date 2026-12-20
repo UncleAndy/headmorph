@@ -49,10 +49,7 @@ pub fn resolve_profile(config: &AppConfig) -> AppResult<Profile> {
         ))
     })?;
 
-    let mut hasher = DefaultHasher::new();
-    source_text.hash(&mut hasher);
-    target_text.hash(&mut hasher);
-    let hash = hasher.finish();
+    let hash = profile_cache_hash(&source_text, &target_text, config.fir_taps);
     let cache_dir = AppConfig::cache_dir()?;
     let cache_path = cache_dir.join(format!(
         "{}__{}-{hash:016x}.toml",
@@ -62,6 +59,7 @@ pub fn resolve_profile(config: &AppConfig) -> AppResult<Profile> {
     if let Ok(text) = fs::read_to_string(&cache_path)
         && let Ok(profile) = Profile::from_toml_str(&text)
         && profile.sample_rate_hz == profile::SAMPLE_RATE_HZ
+        && profile.filter.taps == config.fir_taps
     {
         return Ok(profile);
     }
@@ -83,6 +81,7 @@ pub fn resolve_profile(config: &AppConfig) -> AppResult<Profile> {
         &target_entry.name,
         &source,
         &target,
+        config.fir_taps,
         Provenance {
             source: format!(
                 "local measurement library: {} and {}",
@@ -113,6 +112,14 @@ pub fn resolve_profile(config: &AppConfig) -> AppResult<Profile> {
     Ok(built.profile)
 }
 
+fn profile_cache_hash(source_text: &str, target_text: &str, fir_taps: usize) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    source_text.hash(&mut hasher);
+    target_text.hash(&mut hasher);
+    fir_taps.hash(&mut hasher);
+    hasher.finish()
+}
+
 fn write_cache(path: &PathBuf, profile: &Profile) -> AppResult<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|error| {
@@ -137,6 +144,7 @@ mod tests {
             output: "out".to_string(),
             measurements_dir: String::new(),
             profile: String::new(),
+            fir_taps: profile::FIR_TAPS,
         }
     }
 
@@ -170,5 +178,12 @@ mod tests {
         let error = resolve_profile(&config).expect_err("must fail");
         assert!(error.to_string().contains("model 'Source' not found"));
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn profile_cache_key_changes_with_fir_taps() {
+        let a = profile_cache_hash("frequency,raw\n20,0\n", "frequency,raw\n20,0\n", 2_048);
+        let b = profile_cache_hash("frequency,raw\n20,0\n", "frequency,raw\n20,0\n", 4_096);
+        assert_ne!(a, b);
     }
 }

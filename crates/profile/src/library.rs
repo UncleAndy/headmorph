@@ -5,8 +5,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use crate::{
-    CorrectionCurve, FIR_TAPS, FilterKind, FirFilter, Licensing, Measurement, Profile,
-    ProfileError, Provenance, SAMPLE_RATE_HZ, correction_curve,
+    CorrectionCurve, FilterKind, FirFilter, Licensing, Measurement, Profile, ProfileError,
+    Provenance, SAMPLE_RATE_HZ, correction_curve,
 };
 
 /// Maximum allowed smoothed magnitude response error, in dB.
@@ -15,6 +15,10 @@ pub const RESPONSE_TOLERANCE_DB: f64 = 1.0;
 pub const RESPONSE_VERIFY_MIN_HZ: f64 = 100.0;
 /// Upper edge of the response verification band, in Hz.
 pub const RESPONSE_VERIFY_MAX_HZ: f64 = 10_000.0;
+/// Lower edge of the diagnostic low-frequency band, in Hz.
+pub const RESPONSE_LOW_VERIFY_MIN_HZ: f64 = 20.0;
+/// Upper edge of the diagnostic low-frequency band, in Hz.
+pub const RESPONSE_LOW_VERIFY_MAX_HZ: f64 = 100.0;
 
 /// A model curve found in the local measurement directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -225,6 +229,8 @@ pub struct BuiltProfile {
     pub profile: Profile,
     /// Worst smoothed response error between 100 Hz and 10 kHz, in dB.
     pub response_error_db: f64,
+    /// Diagnostic worst response error between 20 Hz and 100 Hz, in dB.
+    pub low_frequency_response_error_db: f64,
     /// Maximum correction gain of the target curve, in dB.
     pub max_gain_db: f64,
 }
@@ -237,6 +243,32 @@ pub struct BuiltProfile {
 /// measurement resonance or a +/-12 dB clamp plateau) fail the tolerance even
 /// when the filter matched the curve within a fraction of a dB.
 pub fn max_response_error_db(coefficients: &[f64], curve: &CorrectionCurve) -> f64 {
+    max_response_error_in_range_db(
+        coefficients,
+        curve,
+        RESPONSE_VERIFY_MIN_HZ,
+        RESPONSE_VERIFY_MAX_HZ,
+    )
+}
+
+/// Diagnostic worst response error in the low-frequency band (20-100 Hz).
+///
+/// This is reported separately and never gates profile acceptance.
+pub fn max_low_frequency_response_error_db(coefficients: &[f64], curve: &CorrectionCurve) -> f64 {
+    max_response_error_in_range_db(
+        coefficients,
+        curve,
+        RESPONSE_LOW_VERIFY_MIN_HZ,
+        RESPONSE_LOW_VERIFY_MAX_HZ,
+    )
+}
+
+fn max_response_error_in_range_db(
+    coefficients: &[f64],
+    curve: &CorrectionCurve,
+    min_hz: f64,
+    max_hz: f64,
+) -> f64 {
     let response = dsp_core::magnitude_response_db(
         coefficients,
         f64::from(SAMPLE_RATE_HZ),
@@ -248,7 +280,7 @@ pub fn max_response_error_db(coefficients: &[f64], curve: &CorrectionCurve) -> f
         .iter()
         .zip(response.iter().zip(curve.gain_db.iter()))
     {
-        if (RESPONSE_VERIFY_MIN_HZ..=RESPONSE_VERIFY_MAX_HZ).contains(&frequency_hz) {
+        if (min_hz..=max_hz).contains(&frequency_hz) {
             max_error = max_error.max((measured_db - target_db).abs());
         }
     }
@@ -261,15 +293,21 @@ pub fn build_profile(
     target_model: &str,
     source: &Measurement,
     target: &Measurement,
+    taps: usize,
     provenance: Provenance,
     licensing: Licensing,
 ) -> Result<BuiltProfile, LibraryError> {
+    if !crate::is_supported_fir_taps(taps) {
+        return Err(LibraryError::Synthesis(format!(
+            "unsupported FIR length {taps}; expected one of 2048, 4096, 8192"
+        )));
+    }
     let curve = correction_curve(source, target);
     let coefficients = dsp_core::design_minimum_phase_fir(
         &curve.frequencies_hz,
         &curve.gain_db,
         SAMPLE_RATE_HZ,
-        FIR_TAPS,
+        taps,
     )
     .map_err(|error| LibraryError::Synthesis(error.to_string()))?;
     let response_error_db = max_response_error_db(&coefficients, &curve);
@@ -279,6 +317,8 @@ pub fn build_profile(
             tolerance_db: RESPONSE_TOLERANCE_DB,
         });
     }
+    let low_frequency_response_error_db =
+        max_low_frequency_response_error_db(&coefficients, &curve);
     let max_gain_db = curve
         .gain_db
         .iter()
@@ -293,7 +333,7 @@ pub fn build_profile(
         provenance,
         filter: FirFilter {
             kind: FilterKind::MinimumPhaseFir,
-            taps: FIR_TAPS,
+            taps,
             preamp_db: curve.preamp_db,
             coefficients,
         },
@@ -303,6 +343,7 @@ pub fn build_profile(
     Ok(BuiltProfile {
         profile,
         response_error_db,
+        low_frequency_response_error_db,
         max_gain_db,
     })
 }
@@ -366,6 +407,7 @@ mod tests {
             "Target",
             &source,
             &target,
+            crate::FIR_TAPS,
             Provenance {
                 source: "test".to_string(),
                 rig: "test".to_string(),
@@ -378,7 +420,7 @@ mod tests {
         )
         .expect("profile must build");
         assert_eq!(built.profile.id, "source-to-target");
-        assert_eq!(built.profile.filter.taps, FIR_TAPS);
+        assert_eq!(built.profile.filter.taps, crate::FIR_TAPS);
         assert!(built.response_error_db < RESPONSE_TOLERANCE_DB);
         assert!(built.profile.filter.preamp_db <= 0.0);
     }
@@ -402,6 +444,7 @@ mod tests {
             "Peak",
             &source,
             &target,
+            crate::FIR_TAPS,
             Provenance {
                 source: "test".to_string(),
                 rig: "test".to_string(),
@@ -414,5 +457,60 @@ mod tests {
         )
         .expect("narrow clipped peak must build");
         assert!(built.response_error_db < RESPONSE_TOLERANCE_DB);
+    }
+
+    #[test]
+    fn builds_all_selectable_fir_lengths() {
+        let text = "frequency,raw\n20,0\n20000,0\n";
+        let source = Measurement::parse_csv(text).expect("source must parse");
+        let target = Measurement::parse_csv(text).expect("target must parse");
+        for taps in crate::FIR_TAPS_OPTIONS {
+            let built = build_profile(
+                "Source",
+                "Target",
+                &source,
+                &target,
+                taps,
+                Provenance {
+                    source: "test".to_string(),
+                    rig: "test".to_string(),
+                    date: "test".to_string(),
+                },
+                Licensing {
+                    code: "MIT".to_string(),
+                    data_note: "test only".to_string(),
+                },
+            )
+            .unwrap_or_else(|error| panic!("taps {taps} must build: {error}"));
+            assert_eq!(built.profile.filter.taps, taps);
+            assert_eq!(built.profile.filter.coefficients.len(), taps);
+            assert!(built.response_error_db < RESPONSE_TOLERANCE_DB);
+            assert!(built.low_frequency_response_error_db < RESPONSE_TOLERANCE_DB);
+        }
+    }
+
+    #[test]
+    fn rejects_unsupported_fir_length() {
+        let text = "frequency,raw\n20,0\n20000,0\n";
+        let source = Measurement::parse_csv(text).expect("source must parse");
+        let target = Measurement::parse_csv(text).expect("target must parse");
+        let error = build_profile(
+            "Source",
+            "Target",
+            &source,
+            &target,
+            1024,
+            Provenance {
+                source: "test".to_string(),
+                rig: "test".to_string(),
+                date: "test".to_string(),
+            },
+            Licensing {
+                code: "MIT".to_string(),
+                data_note: "test only".to_string(),
+            },
+        )
+        .expect_err("unsupported taps must fail");
+        assert!(error.to_string().contains("unsupported FIR length"));
     }
 }

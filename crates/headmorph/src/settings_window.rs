@@ -14,6 +14,8 @@ use gtk::{
 };
 use gtk4 as gtk;
 
+use profile::FIR_TAPS_OPTIONS;
+
 use crate::config::AppConfig;
 use crate::error::{AppError, AppResult};
 use crate::state::AppState;
@@ -29,6 +31,8 @@ pub enum SettingsEvent {
     SourceSelected(String),
     /// The user picked another target sound model.
     TargetSelected(String),
+    /// The user picked another FIR length (2048, 4096 or 8192 taps).
+    TapsChanged(usize),
 }
 
 fn install_style() {
@@ -116,6 +120,23 @@ fn make_dropdown() -> DropDown {
 
 fn selected_position(items: &[String], current: &str) -> Option<usize> {
     items.iter().position(|name| name == current)
+}
+
+fn taps_labels() -> Vec<String> {
+    FIR_TAPS_OPTIONS
+        .iter()
+        .map(|&taps| {
+            if taps == profile::FIR_TAPS {
+                format!("{taps} (по умолчанию)")
+            } else {
+                taps.to_string()
+            }
+        })
+        .collect()
+}
+
+fn taps_index(taps: usize) -> Option<usize> {
+    FIR_TAPS_OPTIONS.iter().position(|&option| option == taps)
 }
 
 fn set_dropdown_strings(dropdown: &DropDown, items: &[String], selected: Option<usize>) {
@@ -399,6 +420,8 @@ pub struct SettingsWindow {
     volume_label: Label,
     volume_updating: Rc<Cell<bool>>,
     volume_last: Rc<Cell<u32>>,
+    taps_dropdown: DropDown,
+    taps_updating: Rc<Cell<bool>>,
     source: ModelPicker,
     target: ModelPicker,
 }
@@ -453,6 +476,35 @@ impl SettingsWindow {
         volume_row.append(&volume_value);
         root.append(&volume_row);
 
+        let taps_label = Label::new(Some("Длина FIR (отсчётов)"));
+        taps_label.set_xalign(0.0);
+        root.append(&taps_label);
+        let taps_dropdown = make_dropdown();
+        taps_dropdown.set_hexpand(true);
+        let taps_options = taps_labels();
+        set_dropdown_strings(&taps_dropdown, &taps_options, Some(0));
+        root.append(&taps_dropdown);
+        let taps_hint = Label::new(Some(
+            "2048 — по умолчанию; 4096/8192 точнее на НЧ, но дороже для CPU. Задержка фильтра не меняется.",
+        ));
+        taps_hint.set_xalign(0.0);
+        taps_hint.add_css_class("dim-label");
+        taps_hint.set_wrap(true);
+        root.append(&taps_hint);
+
+        let taps_updating = Rc::new(Cell::new(false));
+        let taps_sender = sender.clone();
+        let taps_updating_cb = taps_updating.clone();
+        taps_dropdown.connect_selected_notify(move |dropdown| {
+            if taps_updating_cb.get() {
+                return;
+            }
+            let index = dropdown.selected() as usize;
+            if let Some(&taps) = FIR_TAPS_OPTIONS.get(index) {
+                let _ = taps_sender.send(SettingsEvent::TapsChanged(taps));
+            }
+        });
+
         root.append(&Separator::new(Orientation::Horizontal));
 
         let source = ModelPicker::new("Поиск модели наушников…", sender.clone(), ModelKind::Source);
@@ -500,6 +552,8 @@ impl SettingsWindow {
             volume_label: volume_value,
             volume_updating,
             volume_last,
+            taps_dropdown,
+            taps_updating,
             source,
             target,
         })
@@ -529,6 +583,10 @@ impl SettingsWindow {
         };
         self.status.set_text(&status);
         self.outputs.set_outputs(outputs, &config.output);
+        self.taps_updating.set(true);
+        self.taps_dropdown
+            .set_selected(taps_index(config.fir_taps).unwrap_or(0) as u32);
+        self.taps_updating.set(false);
         self.source.set_models(models, &config.source_model);
         self.target.set_models(models, &config.target_model);
     }
@@ -552,6 +610,15 @@ mod tests {
     fn filtered_out_current_model_is_not_silently_selected_as_first_item() {
         let names = vec!["Denon AH-D7200".to_string()];
         assert_eq!(selected_position(&names, "Beyerdynamic DT 770 Pro"), None);
+    }
+
+    #[test]
+    fn fir_taps_options_map_to_dropdown_indices() {
+        assert_eq!(taps_labels(), vec!["2048 (по умолчанию)", "4096", "8192"]);
+        assert_eq!(taps_index(2_048), Some(0));
+        assert_eq!(taps_index(4_096), Some(1));
+        assert_eq!(taps_index(8_192), Some(2));
+        assert_eq!(taps_index(1_024), None);
     }
 
     #[test]

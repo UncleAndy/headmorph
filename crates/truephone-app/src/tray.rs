@@ -146,24 +146,24 @@ impl TrayApp {
                 if let Err(error) = self.engine.remember_output_volume(&self.config) {
                     eprintln!("warning: failed to remember output volume: {error}");
                 }
-                self.config_changed(true)?;
+                self.config_changed()?;
             }
             return Ok(false);
         }
         if let Some(model) = id.strip_prefix("source:") {
             self.config.source_model = model.to_string();
-            self.config_changed(false)?;
+            self.config_changed()?;
             return Ok(false);
         }
         if let Some(model) = id.strip_prefix("target:") {
             self.config.target_model = model.to_string();
-            self.config_changed(false)?;
+            self.config_changed()?;
             return Ok(false);
         }
         Ok(false)
     }
 
-    fn config_changed(&mut self, output_changed: bool) -> AppResult<()> {
+    fn config_changed(&mut self) -> AppResult<()> {
         let was_running = matches!(self.engine.state(), AppState::Running);
         if was_running {
             self.engine.stop();
@@ -174,9 +174,7 @@ impl TrayApp {
         }
         if was_running {
             self.start_playback()?;
-        } else if (output_changed || !self.engine.is_streaming())
-            && let Err(error) = self.engine.start_passthrough(&self.config)
-        {
+        } else if let Err(error) = self.engine.start_passthrough(&self.config) {
             let reason = error.to_string();
             self.engine.record_start_failure(&reason);
             notify_error(&format!(

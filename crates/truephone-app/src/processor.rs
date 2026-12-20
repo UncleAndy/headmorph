@@ -74,7 +74,11 @@ impl StereoProcessor {
                 self.right.reset();
                 self.bypassed = true;
             }
-            // Unprocessed passthrough: leave the input samples untouched.
+            // Bypass skips the FIR but keeps the profile preamp so enabling or
+            // disabling correction does not jump in loudness.
+            for sample in buffer.iter_mut() {
+                *sample *= self.preamp_gain;
+            }
             return Ok(());
         }
         if self.bypassed {
@@ -211,22 +215,29 @@ mod tests {
     }
 
     #[test]
-    fn bypass_passes_input_unchanged() {
+    fn bypass_applies_profile_preamp_without_fir() {
         let bypass = Arc::new(AtomicBool::new(true));
         let mut processor =
             StereoProcessor::with_bypass(&FIR, PREAMP_DB, bypass.clone()).expect("processor");
         let input = stereo_input(512);
+        let gain = 10.0_f32.powf(PREAMP_DB as f32 / 20.0);
         let mut output = input.clone();
         processor
             .process_in_place(&mut output)
             .expect("processing must succeed");
-        assert_eq!(output, input);
+        for (produced, original) in output.iter().zip(input.iter()) {
+            assert!(
+                (produced - original * gain).abs() < 1.0e-6,
+                "bypass must only apply the preamp: {produced} vs {}",
+                original * gain
+            );
+        }
         bypass.store(false, Ordering::Relaxed);
         let mut corrected = input.clone();
         processor
             .process_in_place(&mut corrected)
             .expect("processing must succeed");
-        assert_ne!(corrected, input);
+        assert_ne!(corrected, output);
     }
 
     #[test]

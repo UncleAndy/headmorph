@@ -266,7 +266,7 @@ impl Engine {
             return Err(AppError::new("cannot start correction outside idle state"));
         }
         self.bypass.store(false, Ordering::Relaxed);
-        self.build_streams(config, Some(profile))?;
+        self.build_streams(config, Some(profile), 0.0)?;
         self.state
             .apply(StateEvent::Start)
             .map_err(|error| AppError::new(error.to_string()))?;
@@ -281,14 +281,19 @@ impl Engine {
         if config.output.trim().is_empty() {
             return Ok(());
         }
+        let preamp_db = match crate::models::resolve_profile(config) {
+            Ok(profile) => profile.filter.preamp_db,
+            Err(_) => 0.0,
+        };
         self.bypass.store(true, Ordering::Relaxed);
-        self.build_streams(config, None)
+        self.build_streams(config, None, preamp_db)
     }
 
     fn build_streams(
         &mut self,
         config: &AppConfig,
         profile: Option<&profile::Profile>,
+        passthrough_preamp_db: f64,
     ) -> AppResult<()> {
         if let Some(profile) = profile
             && profile.sample_rate_hz != SAMPLE_RATE_HZ
@@ -339,7 +344,9 @@ impl Engine {
                 profile.filter.preamp_db,
                 self.bypass.clone(),
             )?,
-            None => StereoProcessor::with_bypass(&[1.0], 0.0, self.bypass.clone())?,
+            None => {
+                StereoProcessor::with_bypass(&[1.0], passthrough_preamp_db, self.bypass.clone())?
+            }
         };
         let latency_samples = processor.latency_samples();
         let ring = Arc::new(SampleRing::new(RING_CAPACITY_SAMPLES)?);

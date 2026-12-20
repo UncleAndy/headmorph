@@ -54,6 +54,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: system libraries (PipeWire, ALSA, GTK4, libclang for bindgen)
         run: |
+          # Some ubuntu-24.04 images return 403 for the Microsoft apt source.
+          sudo rm -f /etc/apt/sources.list.d/*microsoft*.list /etc/apt/sources.list.d/*azure*.list
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             pkg-config clang libclang-dev \
@@ -74,6 +76,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: system libraries (PipeWire, ALSA, GTK4, libclang for bindgen)
         run: |
+          # Some ubuntu-24.04 images return 403 for the Microsoft apt source.
+          sudo rm -f /etc/apt/sources.list.d/*microsoft*.list /etc/apt/sources.list.d/*azure*.list
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             pkg-config clang libclang-dev \
@@ -81,7 +85,6 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.95.0
-          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
           key: linux-x86_64
@@ -109,46 +112,44 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: msys2/setup-msys2@v2
-        with:
-          msystem: MINGW64
-          update: true
-          path-type: inherit
-          install: >-
-            mingw-w64-x86_64-toolchain
-            mingw-w64-x86_64-gtk4
-            mingw-w64-x86_64-pkgconf
-            zip
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.95.0
-          components: rustfmt, clippy
-          targets: x86_64-pc-windows-gnu
       - uses: Swatinem/rust-cache@v2
         with:
-          key: windows-x86_64-gnu
+          key: windows-x86_64-msvc
+      - name: GTK4 (vcpkg) and pkg-config
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $vcpkgRoot = if ($env:VCPKG_INSTALLATION_ROOT) { $env:VCPKG_INSTALLATION_ROOT } else { "C:\vcpkg" }
+          choco install pkgconfiglite -y --no-progress
+          & "$vcpkgRoot\vcpkg.exe" install gtk:x64-windows --clean-after-build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: build
-        shell: msys2 {0}
+        shell: pwsh
         run: |
-          export CC_x86_64_pc_windows_gnu=x86_64-w64-mingw32-gcc
-          export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
-          cargo build --release --locked -p headmorph --target x86_64-pc-windows-gnu
+          $ErrorActionPreference = "Stop"
+          $vcpkgRoot = if ($env:VCPKG_INSTALLATION_ROOT) { $env:VCPKG_INSTALLATION_ROOT } else { "C:\vcpkg" }
+          $env:PKG_CONFIG_PATH = Join-Path $vcpkgRoot "installed\x64-windows\lib\pkgconfig"
+          cargo build --release --locked -p headmorph
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: pack
-        shell: msys2 {0}
+        shell: pwsh
         run: |
-          set -euo pipefail
-          version="${{ needs.version.outputs.version }}"
-          name="headmorph-${version}-x86_64-pc-windows-gnu"
-          mkdir -p "dist/$name"
-          install -m 755 target/x86_64-pc-windows-gnu/release/headmorph.exe "dist/$name/headmorph.exe"
-          while read -r dll; do
-            if [ -f "$dll" ]; then
-              cp -n "$dll" "dist/$name/"
-            fi
-          done < <(ldd "dist/$name/headmorph.exe" | awk '/=> \/mingw64\// {print $3}')
-          install -m 644 README.md LICENSE "dist/$name/"
-          ( cd dist && zip -qr "$name.zip" "$name" && sha256sum "$name.zip" > "$name.zip.sha256" )
-          ./dist/$name/headmorph.exe --version
+          $ErrorActionPreference = "Stop"
+          $vcpkgRoot = if ($env:VCPKG_INSTALLATION_ROOT) { $env:VCPKG_INSTALLATION_ROOT } else { "C:\vcpkg" }
+          $version = "${{ needs.version.outputs.version }}"
+          $name = "headmorph-$version-x86_64-pc-windows-msvc"
+          New-Item -ItemType Directory -Force -Path "dist/$name" | Out-Null
+          Copy-Item "target/release/headmorph.exe" "dist/$name/"
+          Copy-Item "$vcpkgRoot\installed\x64-windows\bin\*.dll" "dist/$name/"
+          Copy-Item README.md, LICENSE "dist/$name/"
+          Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
+          $hash = (Get-FileHash "dist/$name.zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name.zip" | Set-Content -Encoding ascii "dist/$name.zip.sha256"
+          & "dist/$name/headmorph.exe" --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
           name: windows
@@ -157,48 +158,39 @@ jobs:
 
   macos:
     needs: [version, test]
-    # Either Intel or Apple Silicon builds the architecture matching its Homebrew
-    # GTK4; an unavailable runner only costs the macOS archive, not the release.
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-26-intel
-            target: x86_64-apple-darwin
-            arch: x86_64
-          - runner: macos-14
-            target: aarch64-apple-darwin
-            arch: aarch64
-    runs-on: ${{ matrix.runner }}
-    continue-on-error: true
+    # Homebrew publishes gtk4 bottles for arm64 macOS only; an Intel Mac would have
+    # to build GTK4 and its dependencies from source, so CI builds Apple Silicon.
+    runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
       - name: GTK4 and pkg-config
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+          HOMEBREW_NO_INSTALL_CLEANUP: "1"
         run: brew install gtk4 pkg-config
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.95.0
-          components: rustfmt, clippy
-          targets: ${{ matrix.target }}
+          targets: aarch64-apple-darwin
       - uses: Swatinem/rust-cache@v2
         with:
-          key: macos-${{ matrix.arch }}
+          key: macos-aarch64
       - name: build
-        run: cargo build --release --locked -p headmorph --target ${{ matrix.target }}
+        run: cargo build --release --locked -p headmorph --target aarch64-apple-darwin
       - name: pack
         shell: bash
         run: |
           set -euo pipefail
           version="${{ needs.version.outputs.version }}"
-          name="headmorph-${version}-${{ matrix.arch }}-apple-darwin"
+          name="headmorph-${version}-aarch64-apple-darwin"
           mkdir -p "dist/$name"
-          install -m 755 "target/${{ matrix.target }}/release/headmorph" "dist/$name/headmorph"
+          install -m 755 target/aarch64-apple-darwin/release/headmorph "dist/$name/headmorph"
           install -m 644 README.md LICENSE "dist/$name/"
           ( cd dist && zip -qr "$name.zip" "$name" && shasum -a 256 "$name.zip" > "$name.zip.sha256" )
           "./dist/$name/headmorph" --version
       - uses: actions/upload-artifact@v4
         with:
-          name: macos-${{ matrix.arch }}
+          name: macos
           path: dist/*.zip*
           if-no-files-found: error
 

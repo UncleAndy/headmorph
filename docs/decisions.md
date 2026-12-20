@@ -140,6 +140,13 @@
 - GTK4-окно настроек, трей (`tray-icon`/`muda`), уведомления (`notify-rust`) и `signal-hook` остаются общими для всех ОС. На Windows добавлены fallback-пути конфига/данных/кэша через `APPDATA`/`LOCALAPPDATA`. `pw_spike` — Linux-only пример (на других ОС компилируется заглушка).
 - Проверено на Linux-хосте: `cargo tree` для `x86_64-pc-windows-gnu`/`aarch64-apple-darwin` без pipewire-крейтов; `cargo check --all-targets` и clippy для обоих таргетов; Linux `clippy`/`fmt`/тесты зелёные. Настоящая линковка/запуск Windows/macOS и выбор аудиоустройств требуют целевой ОС (GTK4, Xcode CLT, MSYS2); см. `docs/development/cross-platform-build.md`.
 
+## CI-сборка Windows и macOS (после первого релизного прогона)
+
+- Windows CI: MSYS2 MINGW64 больше не содержит пакет GTK4 (только UCRT64/CLANG64), поэтому нативная Windows-сборка переведена на Rust MSVC + vcpkg `gtk:x64-windows` + `pkg-config-lite`; артефакт — zip с exe и `installed\x64-windows\bin\*.dll`. Кросс-проверки под `x86_64-pc-windows-gnu` остаются для контроля исходников.
+- macOS CI: Homebrew даёт бутылки `gtk4` только для arm64 macOS, поэтому сборка идёт на стандартном `macos-26` (arm64, `aarch64-apple-darwin`); `macos-26-intel` убирал бы минуты/часы на сборку GTK4 из исходников, а `macos-14` как label больше не поддерживается.
+- Ubuntu-раннеры иногда отдают 403 на источник `packages.microsoft.com`; перед `apt-get update` источник Microsoft удаляется в CI-шагах.
+- Первый прогон выявил также отсутствие компонентов `rustfmt`/`clippy` у закреплённого `dtolnay/rust-toolchain` 1.95.0 — они добавлены в `components`.
+
 ## Открытые вопросы
 
 - `tray-icon` 0.28.0: feature `ksni` в крейте есть (default — `libappindicator`,

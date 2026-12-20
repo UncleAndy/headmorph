@@ -56,8 +56,8 @@ The dev profile uses `opt-level = 1`: the streaming FIR convolution must finish 
 The workspace compiles for Windows and macOS without changes to the Linux path. Exact requirements, commands and the verification boundary (what was type-checked from Linux vs what still needs a native OS) are in `docs/development/cross-platform-build.md`.
 
 Short version:
-- Windows (MSYS2 MINGW64): install `mingw-w64-x86_64-gtk4` and `mingw-w64-x86_64-pkgconf`, add the GNU Rust target, then `cargo build --release -p headmorph --target x86_64-pc-windows-gnu`.
-- macOS: install GTK4 and `pkg-config` with Homebrew, then `cargo build --release -p headmorph`.
+- Windows (Rust MSVC): install GTK4 with `vcpkg install gtk:x64-windows` and `pkg-config-lite`, set `PKG_CONFIG_PATH` to `<vcpkg>\installed\x64-windows\lib\pkgconfig`, then `cargo build --release -p headmorph`. MSYS2's old MINGW64 repo no longer ships GTK4.
+- macOS (Apple Silicon): install GTK4 and `pkg-config` with Homebrew, then `cargo build --release -p headmorph`.
 - On Windows/macOS there are no PipeWire virtual nodes: install an external virtual audio cable (VB-Cable/BlackHole), make its output the system output and its input the default input; HeadMorph captures the default input and plays to the selected physical output. `wpctl` volume control and the `pw_spike` example remain Linux-only.
 - GitHub Actions builds and publishes the three platform archives on a `v*` tag (`release.yml`, same pattern as `andy-ide`); the workflow checks the tag against `Cargo.toml` and does not run implicitly on a plain branch push.
 

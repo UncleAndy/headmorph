@@ -24,7 +24,8 @@ struct TrayApp {
     config: AppConfig,
     engine: Engine,
     tray: TrayIcon,
-    menu_key: String,
+    menu: TrayMenu,
+    last_state_key: String,
     last_output_check: Instant,
     last_menu_refresh: Instant,
     last_stats: Instant,
@@ -37,9 +38,14 @@ struct TrayApp {
 pub fn run_tray(config_path: PathBuf) -> AppResult<()> {
     let config = AppConfig::load_or_default(&config_path)?;
     let engine = Engine::new(&config)?;
+    let models = model_names(&config);
+    let outputs = engine.available_outputs();
+    let (menu, tray_menu) = build_menu(&engine, &config, &models, &outputs)?;
+    let last_state_key = format!("{:?}", engine.state());
     let tray = TrayIconBuilder::new()
         .with_tooltip(tooltip_for(engine.state()))
         .with_icon(state_icon(engine.state()))
+        .with_menu(Box::new(menu))
         .build()
         .map_err(|error| AppError::new(format!("failed to create tray icon: {error}")))?;
     let mut app = TrayApp {
@@ -47,7 +53,8 @@ pub fn run_tray(config_path: PathBuf) -> AppResult<()> {
         config,
         engine,
         tray,
-        menu_key: String::new(),
+        menu: tray_menu,
+        last_state_key,
         last_output_check: Instant::now(),
         last_menu_refresh: Instant::now(),
         last_stats: Instant::now(),
@@ -114,17 +121,23 @@ impl TrayApp {
     fn refresh(&mut self) -> AppResult<()> {
         let models = model_names(&self.config);
         let outputs = self.engine.available_outputs();
-        let key = menu_key(&self.engine, &self.config, &models, &outputs);
-        if key != self.menu_key {
-            let menu = build_menu(&self.engine, &self.config, &models, &outputs)?;
-            self.tray.set_menu(Some(Box::new(menu)));
+        self.menu.update_state(self.engine.state());
+        if let Ok((_, names)) = &models {
+            self.menu
+                .update_models(names, &self.config.source_model, &self.config.target_model)?;
+        }
+        if let Ok(list) = &outputs {
+            self.menu.update_outputs(list, &self.config.output)?;
+        }
+        let state_key = format!("{:?}", self.engine.state());
+        if state_key != self.last_state_key {
             self.tray
                 .set_icon(Some(state_icon(self.engine.state())))
                 .map_err(|error| AppError::new(format!("failed to set tray icon: {error}")))?;
             self.tray
                 .set_tooltip(Some(tooltip_for(self.engine.state())))
                 .map_err(|error| AppError::new(format!("failed to set tray tooltip: {error}")))?;
-            self.menu_key = key;
+            self.last_state_key = state_key;
         }
         Ok(())
     }
@@ -325,24 +338,163 @@ impl TrayApp {
     }
 }
 
-fn menu_key(
-    engine: &Engine,
-    config: &AppConfig,
-    models: &AppResult<(PathBuf, Vec<String>)>,
-    outputs: &AppResult<Vec<(String, String)>>,
-) -> String {
-    format!(
-        "{:?}|{}|{}|{}|{:?}|{:?}",
-        engine.state(),
-        config.source_model,
-        config.target_model,
-        config.output,
-        models
-            .as_ref()
-            .map(|(_, names)| names)
-            .map_err(|e| e.to_string()),
-        outputs.as_ref().map_err(|e| e.to_string()),
-    )
+struct TrayMenu {
+    status: MenuItem,
+    start_stop: MenuItem,
+    output_submenu: Submenu,
+    outputs: Vec<(String, CheckMenuItem)>,
+    source_submenu: Submenu,
+    target_submenu: Submenu,
+    source_items: Vec<(String, CheckMenuItem)>,
+    target_items: Vec<(String, CheckMenuItem)>,
+    status_text: String,
+    start_label: String,
+    output_title: String,
+    source_title: String,
+    target_title: String,
+}
+
+impl TrayMenu {
+    fn update_state(&mut self, state: &AppState) {
+        let status = match state {
+            AppState::Idle => "Состояние: коррекция остановлена (звук без обработки)".to_string(),
+            AppState::Running => "Состояние: коррекция работает".to_string(),
+            AppState::Error(message) => format!("Ошибка: {message}"),
+        };
+        if status != self.status_text {
+            self.status.set_text(&status);
+            self.status_text = status;
+        }
+        let start_label = if matches!(state, AppState::Running) {
+            "Остановить"
+        } else {
+            "Запустить"
+        };
+        if start_label != self.start_label {
+            self.start_stop.set_text(start_label);
+            self.start_label = start_label.to_string();
+        }
+    }
+
+    fn update_models(&mut self, names: &[String], source: &str, target: &str) -> AppResult<()> {
+        let source_title = model_title("Наушники", source);
+        if source_title != self.source_title {
+            self.source_submenu.set_text(&source_title);
+            self.source_title = source_title;
+        }
+        let target_title = model_title("Целевой звук", target);
+        if target_title != self.target_title {
+            self.target_submenu.set_text(&target_title);
+            self.target_title = target_title;
+        }
+        for name in names {
+            if !self
+                .source_items
+                .iter()
+                .any(|(existing, _)| existing == name)
+            {
+                let item = CheckMenuItem::with_id(
+                    format!("source:{name}"),
+                    name,
+                    true,
+                    name == source,
+                    None,
+                );
+                self.source_submenu
+                    .append(&item)
+                    .map_err(|error| AppError::new(format!("menu error: {error}")))?;
+                self.source_items.push((name.clone(), item));
+            }
+            if !self
+                .target_items
+                .iter()
+                .any(|(existing, _)| existing == name)
+            {
+                let item = CheckMenuItem::with_id(
+                    format!("target:{name}"),
+                    name,
+                    true,
+                    name == target,
+                    None,
+                );
+                self.target_submenu
+                    .append(&item)
+                    .map_err(|error| AppError::new(format!("menu error: {error}")))?;
+                self.target_items.push((name.clone(), item));
+            }
+        }
+        for (name, item) in &self.source_items {
+            let want = name == source;
+            if item.is_checked() != want {
+                item.set_checked(want);
+            }
+        }
+        for (name, item) in &self.target_items {
+            let want = name == target;
+            if item.is_checked() != want {
+                item.set_checked(want);
+            }
+        }
+        Ok(())
+    }
+
+    fn update_outputs(&mut self, outputs: &[(String, String)], selected: &str) -> AppResult<()> {
+        let existing_ids: Vec<&str> = self.outputs.iter().map(|(id, _)| id.as_str()).collect();
+        let new_ids: Vec<&str> = outputs.iter().map(|(id, _)| id.as_str()).collect();
+        if existing_ids != new_ids {
+            for (_, item) in self.outputs.drain(..) {
+                let _ = self.output_submenu.remove(&item);
+            }
+            for (id, description) in outputs {
+                let item = CheckMenuItem::with_id(
+                    format!("output:{id}"),
+                    description,
+                    true,
+                    id == selected,
+                    None,
+                );
+                self.output_submenu
+                    .append(&item)
+                    .map_err(|error| AppError::new(format!("menu error: {error}")))?;
+                self.outputs.push((id.clone(), item));
+            }
+        }
+        for (id, item) in &self.outputs {
+            let want = id == selected;
+            if item.is_checked() != want {
+                item.set_checked(want);
+            }
+        }
+        let selected_description = outputs
+            .iter()
+            .find(|(id, _)| id == selected)
+            .map(|(_, description)| description.as_str());
+        let title = format!(
+            "Выход: {}",
+            if selected.is_empty() {
+                "не выбран"
+            } else {
+                selected_description.unwrap_or("выбранный выход недоступен")
+            }
+        );
+        if title != self.output_title {
+            self.output_submenu.set_text(&title);
+            self.output_title = title;
+        }
+        Ok(())
+    }
+}
+
+fn model_title(base: &str, current: &str) -> String {
+    if current.is_empty() {
+        base.to_string()
+    } else {
+        format!("{base}: {current}")
+    }
+}
+
+fn menu_error(error: impl std::fmt::Display) -> AppError {
+    AppError::new(format!("menu error: {error}"))
 }
 
 fn build_menu(
@@ -350,144 +502,52 @@ fn build_menu(
     config: &AppConfig,
     models: &AppResult<(PathBuf, Vec<String>)>,
     outputs: &AppResult<Vec<(String, String)>>,
-) -> AppResult<Menu> {
+) -> AppResult<(Menu, TrayMenu)> {
     let menu = Menu::new();
-    let status = match engine.state() {
-        AppState::Idle => "Состояние: коррекция остановлена (звук без обработки)".to_string(),
-        AppState::Running => "Состояние: коррекция работает".to_string(),
-        AppState::Error(message) => format!("Ошибка: {message}"),
-    };
-    let status_item = MenuItem::with_id("status", status, false, None);
-    let start_label = if matches!(engine.state(), AppState::Running) {
-        "Остановить"
-    } else {
-        "Запустить"
-    };
-    let start_item = MenuItem::with_id(MENU_ID_START_STOP, start_label, true, None);
-    menu.append(&status_item)
-        .map_err(|error| AppError::new(format!("menu error: {error}")))?;
+    let status_item = MenuItem::with_id("status", "", false, None);
+    let start_item = MenuItem::with_id(MENU_ID_START_STOP, "", true, None);
+    menu.append(&status_item).map_err(menu_error)?;
     menu.append(&PredefinedMenuItem::separator())
-        .map_err(|error| AppError::new(format!("menu error: {error}")))?;
-    menu.append(&start_item)
-        .map_err(|error| AppError::new(format!("menu error: {error}")))?;
+        .map_err(menu_error)?;
+    menu.append(&start_item).map_err(menu_error)?;
 
-    let output_items = match outputs {
-        Ok(list) if !list.is_empty() => list
-            .iter()
-            .map(|(id, description)| {
-                CheckMenuItem::with_id(
-                    format!("output:{id}"),
-                    description.as_str(),
-                    true,
-                    *id == config.output,
-                    None,
-                )
-            })
-            .collect::<Vec<_>>(),
-        Ok(_) => vec![CheckMenuItem::with_id(
-            "none-output",
-            "нет физических выходов",
-            false,
-            false,
-            None,
-        )],
-        Err(error) => vec![CheckMenuItem::with_id(
-            "none-output",
-            format!("ошибка списка выходов: {error}"),
-            false,
-            false,
-            None,
-        )],
-    };
-    let selected_output = outputs.as_ref().ok().and_then(|list| {
-        list.iter()
-            .find(|(id, _)| id == &config.output)
-            .map(|(_, description)| description.as_str())
-    });
-    let output_title = format!(
-        "Выход: {}",
-        if config.output.is_empty() {
-            "не выбран"
-        } else {
-            selected_output.unwrap_or("выбранный выход недоступен")
-        }
-    );
-    let output_submenu = Submenu::new(output_title, true);
-    for item in &output_items {
-        output_submenu
-            .append(item)
-            .map_err(|error| AppError::new(format!("menu error: {error}")))?;
-    }
-    menu.append(&output_submenu)
-        .map_err(|error| AppError::new(format!("menu error: {error}")))?;
+    let output_submenu = Submenu::new("Выход", true);
+    menu.append(&output_submenu).map_err(menu_error)?;
     let volume_item = MenuItem::with_id(MENU_ID_VOLUME, "Громкость выхода…", true, None);
-    menu.append(&volume_item)
-        .map_err(|error| AppError::new(format!("menu error: {error}")))?;
+    menu.append(&volume_item).map_err(menu_error)?;
 
-    let source_submenu = model_submenu("Наушники", config.source_model.as_str(), "source", models);
-    let target_submenu = model_submenu(
-        "Целевой звук",
-        config.target_model.as_str(),
-        "target",
-        models,
-    );
-    menu.append(&source_submenu)
-        .map_err(|error| AppError::new(format!("menu error: {error}")))?;
-    menu.append(&target_submenu)
-        .map_err(|error| AppError::new(format!("menu error: {error}")))?;
-
+    let source_submenu = Submenu::new("Наушники", true);
+    let target_submenu = Submenu::new("Целевой звук", true);
+    menu.append(&source_submenu).map_err(menu_error)?;
+    menu.append(&target_submenu).map_err(menu_error)?;
     menu.append(&PredefinedMenuItem::separator())
-        .map_err(|error| AppError::new(format!("menu error: {error}")))?;
+        .map_err(menu_error)?;
     let quit_item = MenuItem::with_id(MENU_ID_QUIT, "Выход из приложения", true, None);
-    menu.append(&quit_item)
-        .map_err(|error| AppError::new(format!("menu error: {error}")))?;
-    Ok(menu)
-}
+    menu.append(&quit_item).map_err(menu_error)?;
 
-fn model_submenu(
-    title: &str,
-    current: &str,
-    prefix: &str,
-    models: &AppResult<(PathBuf, Vec<String>)>,
-) -> Submenu {
-    let label = if current.is_empty() {
-        title.to_string()
-    } else {
-        format!("{title}: {current}")
+    let mut tray_menu = TrayMenu {
+        status: status_item,
+        start_stop: start_item,
+        output_submenu,
+        outputs: Vec::new(),
+        source_submenu,
+        target_submenu,
+        source_items: Vec::new(),
+        target_items: Vec::new(),
+        status_text: String::new(),
+        start_label: String::new(),
+        output_title: String::new(),
+        source_title: String::new(),
+        target_title: String::new(),
     };
-    let submenu = Submenu::new(label, true);
-    let items: Vec<CheckMenuItem> = match models {
-        Ok((_, names)) if !names.is_empty() => names
-            .iter()
-            .map(|name| {
-                CheckMenuItem::with_id(
-                    format!("{prefix}:{name}"),
-                    name.as_str(),
-                    true,
-                    name == current,
-                    None,
-                )
-            })
-            .collect(),
-        Ok((dir, _)) => vec![CheckMenuItem::with_id(
-            "none-model",
-            format!("нет CSV в {}", dir.display()),
-            false,
-            false,
-            None,
-        )],
-        Err(error) => vec![CheckMenuItem::with_id(
-            "none-model",
-            format!("ошибка списка моделей: {error}"),
-            false,
-            false,
-            None,
-        )],
-    };
-    for item in &items {
-        let _ = submenu.append(item);
+    tray_menu.update_state(engine.state());
+    if let Ok((_, names)) = models {
+        tray_menu.update_models(names, &config.source_model, &config.target_model)?;
     }
-    submenu
+    if let Ok(list) = outputs {
+        tray_menu.update_outputs(list, &config.output)?;
+    }
+    Ok((menu, tray_menu))
 }
 
 fn tooltip_for(state: &AppState) -> String {

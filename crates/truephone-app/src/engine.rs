@@ -1,4 +1,3 @@
-use std::fs;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -180,17 +179,8 @@ pub struct Engine {
 
 impl Engine {
     /// Creates the virtual nodes, validates the profile and output, and starts capture/playback.
-    pub fn start(config: &AppConfig) -> AppResult<Self> {
+    pub fn start(config: &AppConfig, profile: &profile::Profile) -> AppResult<Self> {
         config.validate_for_run()?;
-        let profile_text = fs::read_to_string(&config.profile).map_err(|error| {
-            AppError::new(format!(
-                "failed to read profile {}: {error}",
-                config.profile
-            ))
-        })?;
-        let profile = profile::Profile::from_toml_str(&profile_text).map_err(|error| {
-            AppError::new(format!("invalid profile {}: {error}", config.profile))
-        })?;
         if profile.sample_rate_hz != SAMPLE_RATE_HZ {
             return Err(AppError::new(format!(
                 "profile sample rate {} Hz is not {SAMPLE_RATE_HZ} Hz",

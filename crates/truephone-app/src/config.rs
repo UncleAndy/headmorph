@@ -10,12 +10,21 @@ use crate::error::{AppError, AppResult};
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppConfig {
-    /// Path to the correction profile (TOML).
+    /// Model being corrected (CSV stem in the measurement library).
     #[serde(default)]
-    pub profile: String,
+    pub source_model: String,
+    /// Target sound model (CSV stem in the measurement library).
+    #[serde(default)]
+    pub target_model: String,
     /// cpal PipeWire device id (`node.name`) of the selected physical output.
     #[serde(default)]
     pub output: String,
+    /// Optional override of the measurement library directory.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub measurements_dir: String,
+    /// Legacy stage-4 profile path, read only to migrate old configs on load.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub profile: String,
 }
 
 impl AppConfig {
@@ -31,6 +40,9 @@ impl AppConfig {
     }
 
     /// Loads the configuration, returning an empty one when the file does not exist.
+    ///
+    /// A legacy `profile = "..."` entry is migrated to `source_model`/`target_model`
+    /// from the profile's model fields.
     pub fn load_or_default(path: &Path) -> AppResult<Self> {
         if !path.exists() {
             return Ok(Self::default());
@@ -38,7 +50,31 @@ impl AppConfig {
         let text = fs::read_to_string(path).map_err(|error| {
             AppError::new(format!("failed to read {}: {error}", path.display()))
         })?;
-        Self::from_toml_str(&text)
+        let mut config = Self::from_toml_str(&text)?;
+        if !config.profile.trim().is_empty()
+            && (config.source_model.trim().is_empty() || config.target_model.trim().is_empty())
+        {
+            let profile_text = fs::read_to_string(&config.profile).map_err(|error| {
+                AppError::new(format!(
+                    "failed to read legacy profile {}: {error}",
+                    config.profile
+                ))
+            })?;
+            let legacy = profile::Profile::from_toml_str(&profile_text).map_err(|error| {
+                AppError::new(format!(
+                    "invalid legacy profile {}: {error}",
+                    config.profile
+                ))
+            })?;
+            if config.source_model.trim().is_empty() {
+                config.source_model = legacy.source_model;
+            }
+            if config.target_model.trim().is_empty() {
+                config.target_model = legacy.target_model;
+            }
+            config.profile.clear();
+        }
+        Ok(config)
     }
 
     /// Writes the configuration, creating parent directories if needed.
@@ -55,11 +91,16 @@ impl AppConfig {
             .map_err(|error| AppError::new(format!("failed to write {}: {error}", path.display())))
     }
 
-    /// Checks that both a profile and a physical output are configured.
+    /// Checks that models and a physical output are configured.
     pub fn validate_for_run(&self) -> AppResult<()> {
-        if self.profile.trim().is_empty() {
+        if self.source_model.trim().is_empty() {
             return Err(AppError::new(
-                "profile is not configured; run: truephone-app set-profile <profile.toml>",
+                "source headphones model is not configured; run: truephone-app models; truephone-app set-source <model>",
+            ));
+        }
+        if self.target_model.trim().is_empty() {
+            return Err(AppError::new(
+                "target sound model is not configured; run: truephone-app models; truephone-app set-target <model>",
             ));
         }
         if self.output.trim().is_empty() {
@@ -89,6 +130,52 @@ impl AppConfig {
             "cannot determine config path: set XDG_CONFIG_HOME or HOME, or pass --config <path>",
         ))
     }
+
+    /// Measurement library directory: configured override, else
+    /// `$XDG_DATA_HOME/truephone/measurements` or `$HOME/.local/share/truephone/measurements`.
+    pub fn measurements_dir(&self) -> AppResult<PathBuf> {
+        if !self.measurements_dir.trim().is_empty() {
+            return Ok(PathBuf::from(self.measurements_dir.trim()));
+        }
+        if let Some(xdg) = env::var_os("XDG_DATA_HOME")
+            && !xdg.is_empty()
+        {
+            return Ok(PathBuf::from(xdg).join("truephone").join("measurements"));
+        }
+        if let Some(home) = env::var_os("HOME")
+            && !home.is_empty()
+        {
+            return Ok(PathBuf::from(home)
+                .join(".local")
+                .join("share")
+                .join("truephone")
+                .join("measurements"));
+        }
+        Err(AppError::new(
+            "cannot determine measurements directory: set XDG_DATA_HOME or HOME, or measurements_dir in config",
+        ))
+    }
+
+    /// Cache directory for generated pair profiles:
+    /// `$XDG_CACHE_HOME/truephone/profiles` or `$HOME/.cache/truephone/profiles`.
+    pub fn cache_dir() -> AppResult<PathBuf> {
+        if let Some(xdg) = env::var_os("XDG_CACHE_HOME")
+            && !xdg.is_empty()
+        {
+            return Ok(PathBuf::from(xdg).join("truephone").join("profiles"));
+        }
+        if let Some(home) = env::var_os("HOME")
+            && !home.is_empty()
+        {
+            return Ok(PathBuf::from(home)
+                .join(".cache")
+                .join("truephone")
+                .join("profiles"));
+        }
+        Err(AppError::new(
+            "cannot determine cache directory: set XDG_CACHE_HOME or HOME",
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -98,8 +185,11 @@ mod tests {
     #[test]
     fn toml_roundtrip_preserves_the_config() {
         let config = AppConfig {
-            profile: "/tmp/profile.toml".to_string(),
+            source_model: "Denon AH-D7200".to_string(),
+            target_model: "Beyerdynamic DT 770 Pro".to_string(),
             output: "alsa_output.usb-test.analog-stereo".to_string(),
+            measurements_dir: String::new(),
+            profile: String::new(),
         };
         let text = config.to_toml_string().expect("serialization must succeed");
         let parsed = AppConfig::from_toml_str(&text).expect("parsing must succeed");
@@ -112,7 +202,7 @@ mod tests {
         assert_eq!(parsed, AppConfig::default());
         let parsed = AppConfig::from_toml_str("output = \"alsa_output.test\"\n")
             .expect("partial config must parse");
-        assert!(parsed.profile.is_empty());
+        assert!(parsed.source_model.is_empty());
         assert_eq!(parsed.output, "alsa_output.test");
     }
 
@@ -122,17 +212,23 @@ mod tests {
     }
 
     #[test]
-    fn validate_for_run_requires_profile_and_output() {
+    fn validate_for_run_requires_models_and_output() {
         let empty = AppConfig::default();
         assert!(empty.validate_for_run().is_err());
         let no_output = AppConfig {
-            profile: "/tmp/p.toml".to_string(),
+            source_model: "Source".to_string(),
+            target_model: "Target".to_string(),
             output: String::new(),
+            measurements_dir: String::new(),
+            profile: String::new(),
         };
         assert!(no_output.validate_for_run().is_err());
         let complete = AppConfig {
-            profile: "/tmp/p.toml".to_string(),
+            source_model: "Source".to_string(),
+            target_model: "Target".to_string(),
             output: "alsa_output.test".to_string(),
+            measurements_dir: String::new(),
+            profile: String::new(),
         };
         assert!(complete.validate_for_run().is_ok());
     }
@@ -143,12 +239,65 @@ mod tests {
             std::env::temp_dir().join(format!("truephone-config-test-{}", std::process::id()));
         let path = directory.join("config.toml");
         let config = AppConfig {
-            profile: "/tmp/profile.toml".to_string(),
+            source_model: "Source".to_string(),
+            target_model: "Target".to_string(),
             output: "alsa_output.test".to_string(),
+            measurements_dir: String::new(),
+            profile: String::new(),
         };
         config.save(&path).expect("save must succeed");
         let loaded = AppConfig::load_or_default(&path).expect("load must succeed");
         assert_eq!(loaded, config);
+        let _ = fs::remove_dir_all(&directory);
+    }
+
+    #[test]
+    fn legacy_profile_path_migrates_to_models() {
+        let directory =
+            std::env::temp_dir().join(format!("truephone-migrate-test-{}", std::process::id()));
+        fs::create_dir_all(&directory).expect("dir must be created");
+        let profile_path = directory.join("legacy.toml");
+        let profile = profile::Profile {
+            id: "source-to-target".to_string(),
+            name: "Source → Target".to_string(),
+            source_model: "Source".to_string(),
+            target_model: "Target".to_string(),
+            sample_rate_hz: 48_000,
+            provenance: profile::Provenance {
+                source: "test".to_string(),
+                rig: "test".to_string(),
+                date: "test".to_string(),
+            },
+            filter: profile::FirFilter {
+                kind: profile::FilterKind::MinimumPhaseFir,
+                taps: 1,
+                preamp_db: -1.0,
+                coefficients: vec![1.0],
+            },
+            licensing: profile::Licensing {
+                code: "MIT".to_string(),
+                data_note: "test".to_string(),
+            },
+        };
+        fs::write(
+            &profile_path,
+            profile.to_toml_string().expect("profile serialization"),
+        )
+        .expect("profile write");
+        let config_path = directory.join("config.toml");
+        fs::write(
+            &config_path,
+            format!(
+                "profile = \"{}\"\noutput = \"out\"\n",
+                profile_path.display()
+            ),
+        )
+        .expect("config write");
+        let config = AppConfig::load_or_default(&config_path).expect("must load");
+        assert_eq!(config.source_model, "Source");
+        assert_eq!(config.target_model, "Target");
+        assert_eq!(config.output, "out");
+        assert!(config.profile.is_empty());
         let _ = fs::remove_dir_all(&directory);
     }
 }

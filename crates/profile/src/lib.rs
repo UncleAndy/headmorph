@@ -1,8 +1,14 @@
 //! Profile data model, measurement curves and provenance for TruePhone.
 
+pub mod library;
 pub mod measurement;
 pub mod model;
 
+pub use library::{
+    BuiltProfile, LibraryError, ModelEntry, RESPONSE_TOLERANCE_DB, RESPONSE_VERIFY_MAX_HZ,
+    RESPONSE_VERIFY_MIN_HZ, build_profile, find_model, list_models, load_measurement,
+    max_smoothed_response_error_db, model_name_from_path, slug,
+};
 pub use measurement::{
     CorrectionCurve, Measurement, MeasurementError, correction_curve, grid_with_step,
     log_frequency_grid, preamp_for_gain_db, resample_log, smooth_fractional_octave,

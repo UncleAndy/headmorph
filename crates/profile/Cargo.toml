@@ -9,6 +9,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+dsp-core = { path = "../dsp-core" }
 serde.workspace = true
 toml.workspace = true
 

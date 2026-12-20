@@ -478,24 +478,22 @@ impl Engine {
             .collect())
     }
 
+    /// True when the named physical output node is present in the PipeWire registry.
+    pub fn output_available(&self, output_id: &str) -> AppResult<bool> {
+        let nodes = self.nodes.collect_nodes()?;
+        Ok(nodes.iter().any(|node| {
+            node.name == output_id && node.media_class == "Audio/Sink" && node.has_device_id
+        }))
+    }
+
     /// Checks that the selected physical output is still present in the PipeWire registry.
     pub fn check_output(&self) -> Option<String> {
-        match self.nodes.collect_nodes() {
-            Ok(nodes) => {
-                let present = nodes.iter().any(|node| {
-                    node.name == self.output_id
-                        && node.media_class == "Audio/Sink"
-                        && node.has_device_id
-                });
-                if present {
-                    None
-                } else {
-                    Some(format!(
-                        "selected physical output '{}' is no longer available",
-                        self.output_id
-                    ))
-                }
-            }
+        match self.output_available(&self.output_id) {
+            Ok(true) => None,
+            Ok(false) => Some(format!(
+                "selected physical output '{}' is no longer available",
+                self.output_id
+            )),
             Err(error) => Some(format!("failed to verify selected output: {error}")),
         }
     }

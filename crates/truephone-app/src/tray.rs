@@ -28,6 +28,8 @@ struct TrayApp {
     last_output_check: Instant,
     last_menu_refresh: Instant,
     last_stats: Instant,
+    last_resume_check: Instant,
+    pending_resume: Option<bool>,
     volume_window: Option<Child>,
 }
 
@@ -49,6 +51,8 @@ pub fn run_tray(config_path: PathBuf) -> AppResult<()> {
         last_output_check: Instant::now(),
         last_menu_refresh: Instant::now(),
         last_stats: Instant::now(),
+        last_resume_check: Instant::now(),
+        pending_resume: None,
         volume_window: None,
     };
     app.refresh()?;
@@ -73,9 +77,9 @@ pub fn run_tray(config_path: PathBuf) -> AppResult<()> {
             if app.last_output_check.elapsed() >= Duration::from_millis(250) {
                 app.last_output_check = Instant::now();
                 if let Some(reason) = app.engine.check_output() {
-                    app.fail(&reason)?;
+                    app.fail(&reason, true)?;
                 } else if let Some(reason) = app.engine.failure() {
-                    app.fail(&reason)?;
+                    app.fail(&reason, false)?;
                 }
             }
             if matches!(app.engine.state(), AppState::Running)
@@ -92,6 +96,12 @@ pub fn run_tray(config_path: PathBuf) -> AppResult<()> {
                     stats.xruns
                 );
             }
+        }
+        if app.pending_resume.is_some()
+            && app.last_resume_check.elapsed() >= Duration::from_millis(500)
+        {
+            app.last_resume_check = Instant::now();
+            app.try_resume()?;
         }
         if app.last_menu_refresh.elapsed() >= Duration::from_secs(2) {
             app.last_menu_refresh = Instant::now();
@@ -132,6 +142,7 @@ impl TrayApp {
             return Ok(false);
         }
         if id == MENU_ID_START_STOP {
+            self.pending_resume = None;
             if matches!(self.engine.state(), AppState::Running) {
                 self.engine.stop();
                 self.refresh()?;
@@ -164,6 +175,7 @@ impl TrayApp {
     }
 
     fn config_changed(&mut self) -> AppResult<()> {
+        self.pending_resume = None;
         let was_running = matches!(self.engine.state(), AppState::Running);
         if was_running {
             self.engine.stop();
@@ -258,10 +270,50 @@ impl TrayApp {
         Ok(())
     }
 
-    fn fail(&mut self, reason: &str) -> AppResult<()> {
+    fn fail(&mut self, reason: &str, resumable: bool) -> AppResult<()> {
+        let was_running = matches!(self.engine.state(), AppState::Running);
         self.engine.stop_with_error(reason);
+        self.pending_resume = if resumable { Some(was_running) } else { None };
         notify_error(reason);
         self.refresh()
+    }
+
+    fn try_resume(&mut self) -> AppResult<()> {
+        let Some(was_running) = self.pending_resume else {
+            return Ok(());
+        };
+        if !matches!(self.engine.state(), AppState::Error(_))
+            || self.config.output.trim().is_empty()
+        {
+            self.pending_resume = None;
+            return Ok(());
+        }
+        match self.engine.output_available(&self.config.output) {
+            Ok(true) => {}
+            Ok(false) => return Ok(()),
+            Err(error) => {
+                eprintln!("warning: failed to check output availability: {error}");
+                return Ok(());
+            }
+        }
+        self.pending_resume = None;
+        self.engine.clear_error();
+        if was_running {
+            self.start_playback()?;
+        } else if let Err(error) = self.engine.start_passthrough(&self.config) {
+            let reason = error.to_string();
+            self.engine.record_start_failure(&reason);
+            notify_error(&format!("Не удалось возобновить звук: {reason}"));
+            self.refresh()?;
+        }
+        if matches!(self.engine.state(), AppState::Error(_)) {
+            self.pending_resume = Some(was_running);
+        } else {
+            println!("TruePhone: physical output reconnected; playback resumed");
+            notify_info("Физический выход снова доступен — звук восстановлен.");
+            self.refresh()?;
+        }
+        Ok(())
     }
 }
 
@@ -469,6 +521,17 @@ fn state_icon(state: &AppState) -> Icon {
         }
     }
     Icon::from_rgba(rgba, size, size).expect("generated RGBA icon is valid")
+}
+
+fn notify_info(message: &str) {
+    if let Err(error) = notify_rust::Notification::new()
+        .summary("TruePhone")
+        .body(message)
+        .appname("truephone-app")
+        .show()
+    {
+        eprintln!("warning: failed to show notification: {error}");
+    }
 }
 
 fn notify_error(message: &str) {

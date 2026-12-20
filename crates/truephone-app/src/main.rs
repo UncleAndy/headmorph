@@ -1,11 +1,225 @@
 //! TruePhone application entry point.
-//!
-//! Stages 0-2 ship the offline profile tool; the PipeWire backend, audio
-//! pipeline and tray are developed in stages 3-5 (see docs/development/plan.md).
 
-fn main() {
-    eprintln!(
-        "truephone-app is not implemented yet: stages 3-5 of docs/development/plan.md cover the PipeWire backend, audio pipeline and tray"
+use std::env;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::time::{Duration, Instant};
+
+use truephone_app::SAMPLE_RATE_HZ;
+use truephone_app::config::AppConfig;
+use truephone_app::devices::{
+    enumerate_devices, format_stream_config, physical_outputs, pipewire_host,
+    resolve_physical_output,
+};
+use truephone_app::engine::Engine;
+use truephone_app::error::{AppError, AppResult};
+use truephone_app::state::AppState;
+use truephone_app::virtual_nodes::VirtualNodes;
+
+fn main() -> ExitCode {
+    let args: Vec<String> = env::args().skip(1).collect();
+    match run_cli(&args) {
+        Ok(code) => code,
+        Err(error) => {
+            eprintln!("error: {error}");
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn print_help() {
+    println!(
+        "truephone-app {}\n\nUsage:\n  truephone-app [--config <path>] outputs\n  truephone-app [--config <path>] set-output <substring>\n  truephone-app [--config <path>] set-profile <profile.toml>\n  truephone-app [--config <path>] show-config\n  truephone-app [--config <path>] run\n  truephone-app --help | --version\n\nDefault config path: $XDG_CONFIG_HOME/truephone/config.toml or $HOME/.config/truephone/config.toml.\n`outputs` lists selectable physical outputs; `set-output` resolves a unique\nsubstring among them and stores the exact device id in the config.",
+        env!("CARGO_PKG_VERSION")
     );
-    std::process::exit(1);
+}
+
+fn split_config_arg(args: &[String]) -> AppResult<(PathBuf, Vec<String>)> {
+    let mut config_path = AppConfig::default_path()?;
+    let mut remaining = Vec::new();
+    let mut index = 0;
+    while index < args.len() {
+        if args[index] == "--config" {
+            let value = args
+                .get(index + 1)
+                .ok_or_else(|| AppError::new("--config needs a path"))?;
+            config_path = PathBuf::from(value);
+            index += 2;
+        } else {
+            remaining.push(args[index].clone());
+            index += 1;
+        }
+    }
+    Ok((config_path, remaining))
+}
+
+fn run_cli(args: &[String]) -> AppResult<ExitCode> {
+    if args.is_empty() || args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        print_help();
+        return Ok(ExitCode::SUCCESS);
+    }
+    if args.iter().any(|arg| arg == "--version" || arg == "-V") {
+        println!("truephone-app {}", env!("CARGO_PKG_VERSION"));
+        return Ok(ExitCode::SUCCESS);
+    }
+    let (config_path, command_args) = split_config_arg(args)?;
+    let Some(command) = command_args.first().map(String::as_str) else {
+        print_help();
+        return Ok(ExitCode::SUCCESS);
+    };
+    let rest = &command_args[1..];
+    match command {
+        "outputs" => {
+            command_outputs()?;
+            Ok(ExitCode::SUCCESS)
+        }
+        "set-output" => {
+            let query = rest
+                .first()
+                .ok_or_else(|| AppError::new("set-output needs a device substring"))?;
+            command_set_output(&config_path, query)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        "set-profile" => {
+            let path = rest
+                .first()
+                .ok_or_else(|| AppError::new("set-profile needs a profile path"))?;
+            command_set_profile(&config_path, path)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        "show-config" => {
+            command_show_config(&config_path)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        "run" => command_run(&config_path),
+        other => Err(AppError::new(format!(
+            "unknown command '{other}' (try --help)"
+        ))),
+    }
+}
+
+fn command_outputs() -> AppResult<()> {
+    let virtual_nodes = VirtualNodes::create()?;
+    let nodes = virtual_nodes.collect_nodes()?;
+    let host = pipewire_host()?;
+    let entries = enumerate_devices(&host, &nodes)?;
+    let outputs = physical_outputs(&entries);
+    if outputs.is_empty() {
+        println!("no physical outputs found");
+        return Ok(());
+    }
+    println!("physical outputs ({}):", outputs.len());
+    for (index, entry) in outputs.iter().enumerate() {
+        println!(
+            "  [{index}] {} | {} | default_out=({})",
+            entry.description,
+            entry.id,
+            format_stream_config(entry.default_output.as_ref())
+        );
+    }
+    Ok(())
+}
+
+fn command_set_output(config_path: &Path, query: &str) -> AppResult<()> {
+    let virtual_nodes = VirtualNodes::create()?;
+    let nodes = virtual_nodes.collect_nodes()?;
+    let host = pipewire_host()?;
+    let entries = enumerate_devices(&host, &nodes)?;
+    let entry = resolve_physical_output(&entries, query)?;
+    let mut config = AppConfig::load_or_default(config_path)?;
+    config.output = entry.id.clone();
+    config.save(config_path)?;
+    println!("output = {} ({})", entry.id, entry.description);
+    if config.profile.trim().is_empty() {
+        println!("profile is not set; run: truephone-app set-profile <profile.toml>");
+    }
+    Ok(())
+}
+
+fn command_set_profile(config_path: &Path, profile_path: &str) -> AppResult<()> {
+    let canonical = std::fs::canonicalize(profile_path).map_err(|error| {
+        AppError::new(format!("failed to resolve profile {profile_path}: {error}"))
+    })?;
+    let text = std::fs::read_to_string(&canonical).map_err(|error| {
+        AppError::new(format!(
+            "failed to read profile {}: {error}",
+            canonical.display()
+        ))
+    })?;
+    let profile = profile::Profile::from_toml_str(&text).map_err(|error| {
+        AppError::new(format!("invalid profile {}: {error}", canonical.display()))
+    })?;
+    if profile.sample_rate_hz != SAMPLE_RATE_HZ {
+        return Err(AppError::new(format!(
+            "profile sample rate {} Hz is not {SAMPLE_RATE_HZ} Hz",
+            profile.sample_rate_hz
+        )));
+    }
+    let mut config = AppConfig::load_or_default(config_path)?;
+    config.profile = canonical.to_string_lossy().into_owned();
+    config.save(config_path)?;
+    println!("profile = {}", config.profile);
+    if config.output.trim().is_empty() {
+        println!(
+            "output is not set; run: truephone-app outputs; truephone-app set-output <substring>"
+        );
+    }
+    Ok(())
+}
+
+fn command_show_config(config_path: &Path) -> AppResult<()> {
+    let config = AppConfig::load_or_default(config_path)?;
+    println!("# {}", config_path.display());
+    print!("{}", config.to_toml_string()?);
+    Ok(())
+}
+
+fn report_failure(engine: &mut Engine, reason: &str) -> ExitCode {
+    engine.stop_with_error(reason);
+    eprintln!("warning: {reason}; playback stopped (no automatic output switch)");
+    if let AppState::Error(message) = engine.state() {
+        eprintln!("state: error ({message})");
+    }
+    ExitCode::from(1)
+}
+
+fn command_run(config_path: &Path) -> AppResult<ExitCode> {
+    let config = AppConfig::load_or_default(config_path)?;
+    config.validate_for_run()?;
+    let mut engine = Engine::start(&config)?;
+    println!(
+        "TruePhone running: capture from virtual source, output to \"{}\" ({})",
+        engine.output_description(),
+        engine.output_id()
+    );
+    println!(
+        "filter latency: {} samples; press Ctrl-C to stop",
+        engine.latency_samples()
+    );
+    let mut last_status = Instant::now();
+    let mut last_output_check = Instant::now();
+    loop {
+        engine.pump(Duration::from_millis(50));
+        if last_output_check.elapsed() >= Duration::from_millis(250) {
+            last_output_check = Instant::now();
+            if let Some(reason) = engine.check_output() {
+                return Ok(report_failure(&mut engine, &reason));
+            }
+        }
+        if let Some(reason) = engine.failure() {
+            return Ok(report_failure(&mut engine, &reason));
+        }
+        if last_status.elapsed() >= Duration::from_secs(5) {
+            let stats = engine.stats();
+            println!(
+                "running: input_frames={} output_frames={} underruns={} dropped={} xruns={}",
+                stats.input_frames,
+                stats.output_frames,
+                stats.underruns,
+                stats.dropped_samples,
+                stats.xruns
+            );
+            last_status = Instant::now();
+        }
+    }
 }

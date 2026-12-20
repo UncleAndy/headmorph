@@ -2,7 +2,7 @@
 
 TruePhone corrects the tonal balance of headphones on Linux. System audio goes through a virtual PipeWire sink, passes through a minimum-phase FIR correction (Denon AH-D7200 corrected towards Beyerdynamic DT 770 Pro in the MVP), and is played to an explicitly selected physical output.
 
-Status: stages 0-3 of the development plan are implemented - workspace, build environment, profile data model, offline minimum-phase FIR generation and WAV preview, a streaming FIR convolver with a fixed 256-sample latency and no allocations on the audio path, and a PipeWire spike (virtual loopback pair, cpal enumeration, loopback self-test) verified in a sandbox and on the target machine (48 kHz tone heard on Denon AH-D7200 through the Steinberg UR22C output). The application pipeline and tray application (stages 4-5) are not implemented yet.
+Status: stages 0-4 of the development plan are implemented - workspace, build environment, profile data model, offline minimum-phase FIR generation and WAV preview, a streaming FIR convolver with a fixed 256-sample latency and no allocations on the audio path, a PipeWire spike (verified in a sandbox and on the target machine), and the application audio pipeline with config, state machine and output-loss handling (verified in a sandbox; hardware end-to-end acceptance on the target machine is pending). The tray application (stage 5) is not implemented yet.
 
 ## Architecture (MVP)
 
@@ -69,6 +69,20 @@ nix develop --command cargo run -p profile-gen -- apply \
 ```
 
 The output is a 32-bit float WAV with the preamp applied.
+
+## Application (stage 4)
+
+`truephone-app` reads `~/.config/truephone/config.toml` (`profile` = path to a profile TOML, `output` = exact cpal PipeWire device id). Use `--config <path>` to override the config path.
+
+```sh
+nix develop --command cargo run -p truephone-app -- outputs
+nix develop --command cargo run -p truephone-app -- set-profile tmp/profiles/denon-ah-d7200-to-dt770-pro.toml
+nix develop --command cargo run -p truephone-app -- set-output "Steinberg UR22C"
+nix develop --command cargo run -p truephone-app -- show-config
+nix develop --command cargo run -p truephone-app -- run
+```
+
+`run` creates the virtual loopback pair (`truephone-sink` / `truephone-source`), captures from the virtual source, applies the profile through a 256-sample-latency streaming FIR, and plays to the selected physical output at 48 kHz stereo F32. Select `TruePhone Virtual Sink` as the system output to route system audio through the app. If the selected output disappears, playback stops with a warning and exit code 1; there is no automatic output switch — run `set-output` for the new output and `run` again.
 
 ## PipeWire spike (stage 3)
 

@@ -172,9 +172,14 @@ impl StreamingConvolver {
             });
         }
         for (&sample, slot) in input.iter().zip(output.iter_mut()) {
-            *slot = self.process_sample(f64::from(sample)) as f32;
+            *slot = self.process_sample(sample);
         }
         Ok(())
+    }
+
+    /// Processes a single sample and returns the delayed output sample.
+    pub fn process_sample(&mut self, input: f32) -> f32 {
+        self.process_sample_f64(f64::from(input)) as f32
     }
 
     /// Drains the remaining `latency + taps - 1` samples with zero input and resets the state.
@@ -189,13 +194,13 @@ impl StreamingConvolver {
             });
         }
         for slot in output.iter_mut().take(needed) {
-            *slot = self.process_sample(0.0) as f32;
+            *slot = self.process_sample_f64(0.0) as f32;
         }
         self.reset();
         Ok(needed)
     }
 
-    fn process_sample(&mut self, input: f64) -> f64 {
+    fn process_sample_f64(&mut self, input: f64) -> f64 {
         let output = if self.latency_remaining > 0 {
             self.latency_remaining -= 1;
             0.0

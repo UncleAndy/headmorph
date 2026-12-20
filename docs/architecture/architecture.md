@@ -85,3 +85,21 @@ crates/truephone-app/    # бинарник: PipeWire-бэкенд + трей
 
 - Воспроизведение на физический выход `Steinberg UR22C Stereo Line (output)` (`alsa_output.usb-Yamaha_Corporation_Steinberg_UR22C-00.HiFi__Line1__sink`) на 48 кГц stereo F32 работает: тон 440 Гц слышен на Denon AH-D7200, cpal output-поток запустился, выбор `--output "Steinberg UR22C"` сработал.
 - Поведение при отказе 48 кГц на этом устройстве не проверялось: UR22C принимает 48 кГц; ветка `--fallback-native` остаётся для устройств с другой родной частотой.
+
+## Результаты этапа 4 (аудио-конвейер)
+
+Реализовано в `crates/truephone-app` (библиотека + CLI `truephone-app`):
+
+- Конфиг `~/.config/truephone/config.toml` (`profile` — путь к TOML профиля, `output` — cpal device id физического выхода). Команды: `outputs`, `set-output <подстрока>`, `set-profile <profile.toml>`, `show-config`, `run`; `--config <path>` переопределяет путь.
+- Виртуальные узлы `truephone-sink`/`truephone-source` создаются при старте `run` и живут до выхода процесса; `Engine::start` проверяет их наличие и виртуальность до запуска обработки.
+- Конвейер: cpal capture с виртуального source → SPSC ring (`SampleRing`, `AtomicU32`-сэмплы, без аллокаций) → `StereoProcessor` (два `StreamingConvolver` + preamp, обработка in-place, без аллокаций) → cpal playback на выбранный физический выход. Все потоки 48 кГц stereo F32.
+- Выбор выхода: `physical_outputs` исключает собственные узлы, синтетические `sink_default`/`input_default`/`output_default`, узлы без `device.id` и не-`Audio/Sink`; `set-output` сохраняет точный `node.name`, `run` проверяет его наличие среди физических выходов до старта.
+- Состояния: `Idle → Running → Idle` (стоп), `Running → Error(reason)` при пропаже выхода/ошибке потока, `Error → Idle` после выбора нового выхода; автопереключения нет (`state.rs`).
+- Найдено в песочнице: cpal PipeWire при исчезновении target-узла не вызывает error-callback — поток молча перестаёт получать буферы (input растёт, output стоит, ring переполняется). Поэтому `run` дополнительно опрашивает реестр PipeWire каждые 250 мс (`Engine::check_output`): исчезновение узла выбранного выхода переводит движок в `Error`, останавливает потоки и печатает предупреждение. cpal error-callback остаётся для ошибок потока (`DeviceNotAvailable`/`StreamInvalidated`/`UnsupportedConfig`); `Xrun` только считается.
+- Проверено в песочнице (приватный PipeWire + WirePlumber + fake sink `support.null-audio-sink` с `device.id=999`): `run` с профилем Denon→DT770 запустился, связи `truephone-source → truephone-app input` и `truephone-app output → fake_hw_sink` корректны, за прогон `input_frames=241664`, `output_frames=242688` (3 стартовых underrun, 0 dropped); после уничтожения fake-выхода приложение напечатало warning, перешло в error и вышло с кодом 1, узлы исчезли. Юнит-тесты: 21 в `truephone-app` (конфиг, стейт-машина, ring, процессор на тестовых каналах, фильтрация устройств, аргументы loopback).
+- Не проверено на системе Andy: реальный системный звук через `truephone-sink` → Denon через UR22C; физическое отключение выхода; повторный запуск после `set-output`. Команды:
+  `nix develop --command cargo run -p truephone-app -- outputs`
+  `nix develop --command cargo run -p truephone-app -- set-profile tmp/profiles/denon-ah-d7200-to-dt770-pro.toml`
+  `nix develop --command cargo run -p truephone-app -- set-output "Steinberg UR22C"`
+  `nix develop --command cargo run -p truephone-app -- run`
+  (включить TruePhone Virtual Sink системным выходом; для пропажи выхода отключить/выдернуть UR22C; после этого `set-output` на новый выход и снова `run`).

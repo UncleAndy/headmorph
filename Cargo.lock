@@ -1069,7 +1069,11 @@ name = "truephone-app"
 version = "0.1.0"
 dependencies = [
  "cpal",
+ "dsp-core",
  "pipewire",
+ "profile",
+ "serde",
+ "toml",
 ]
 
 [[package]]

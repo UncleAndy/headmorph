@@ -11,6 +11,7 @@ pub mod models;
 pub mod processor;
 pub mod ring;
 pub mod state;
+pub mod tray;
 pub mod virtual_nodes;
 pub mod volume;
 

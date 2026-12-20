@@ -139,7 +139,8 @@ mod tests {
 
     #[test]
     fn model_names_lists_csv_stems() {
-        let dir = std::env::temp_dir().join(format!("truephone-models-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("truephone-models-{}-list", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("dir");
         fs::write(dir.join("Alpha.csv"), "frequency,raw\n20,0\n").expect("write");
@@ -154,7 +155,8 @@ mod tests {
 
     #[test]
     fn resolve_profile_rejects_missing_model() {
-        let dir = std::env::temp_dir().join(format!("truephone-models-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("truephone-models-{}-missing", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).expect("dir");
         let mut config = test_config();

@@ -30,7 +30,7 @@ fn main() -> ExitCode {
 
 fn print_help() {
     println!(
-        "truephone-app {}\n\nUsage:\n  truephone-app [--config <path>] outputs\n  truephone-app [--config <path>] models\n  truephone-app [--config <path>] set-output <substring>\n  truephone-app [--config <path>] set-source <model>\n  truephone-app [--config <path>] set-target <model>\n  truephone-app [--config <path>] set-profile <profile.toml>\n  truephone-app [--config <path>] set-measurements-dir <directory>\n  truephone-app [--config <path>] show-config\n  truephone-app [--config <path>] run\n  truephone-app --help | --version\n\nDefault config path: $XDG_CONFIG_HOME/truephone/config.toml or $HOME/.config/truephone/config.toml.\n`outputs` lists selectable physical outputs; `models` lists CSV curves in the\nmeasurement library; `set-source`/`set-target` choose the headphone pair.\n`set-profile` sets the pair from a generated profile's model names.",
+        "truephone-app {}\n\nUsage:\n  truephone-app [--config <path>] outputs\n  truephone-app [--config <path>] models\n  truephone-app [--config <path>] set-output <substring>\n  truephone-app [--config <path>] set-source <model>\n  truephone-app [--config <path>] set-target <model>\n  truephone-app [--config <path>] set-profile <profile.toml>\n  truephone-app [--config <path>] set-measurements-dir <directory>\n  truephone-app [--config <path>] show-config\n  truephone-app [--config <path>] run\n  truephone-app [--config <path>] tray\n  truephone-app --help | --version\n\nDefault config path: $XDG_CONFIG_HOME/truephone/config.toml or $HOME/.config/truephone/config.toml.\n`outputs` lists selectable physical outputs; `models` lists CSV curves in the\nmeasurement library; `set-source`/`set-target` choose the headphone pair.\n`set-profile` sets the pair from a generated profile's model names.",
         env!("CARGO_PKG_VERSION")
     );
 }
@@ -118,6 +118,10 @@ fn run_cli(args: &[String]) -> AppResult<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         "run" => command_run(&config_path),
+        "tray" => {
+            truephone_app::tray::run_tray(config_path)?;
+            Ok(ExitCode::SUCCESS)
+        }
         other => Err(AppError::new(format!(
             "unknown command '{other}' (try --help)"
         ))),
@@ -277,7 +281,8 @@ fn command_run(config_path: &Path) -> AppResult<ExitCode> {
     let config = AppConfig::load_or_default(config_path)?;
     config.validate_for_run()?;
     let profile = resolve_profile(&config)?;
-    let mut engine = Engine::start(&config, &profile)?;
+    let mut engine = Engine::new()?;
+    engine.start(&config, &profile)?;
     println!(
         "TruePhone running: capture from virtual source, output to \"{}\" ({})",
         engine.output_description(),

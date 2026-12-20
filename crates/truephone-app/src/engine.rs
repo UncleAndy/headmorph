@@ -6,7 +6,9 @@ use cpal::traits::{DeviceTrait, StreamTrait};
 use cpal::{ErrorKind, Host, Stream};
 
 use crate::config::AppConfig;
-use crate::devices::{enumerate_devices, find_physical_output_by_id, pipewire_host, select_config};
+use crate::devices::{
+    enumerate_devices, find_physical_output_by_id, physical_outputs, pipewire_host, select_config,
+};
 use crate::error::{AppError, AppResult};
 use crate::processor::StereoProcessor;
 use crate::ring::SampleRing;
@@ -178,8 +180,29 @@ pub struct Engine {
 }
 
 impl Engine {
-    /// Creates the virtual nodes, validates the profile and output, and starts capture/playback.
-    pub fn start(config: &AppConfig, profile: &profile::Profile) -> AppResult<Self> {
+    /// Creates the virtual nodes and cpal host while leaving playback idle.
+    ///
+    /// Virtual nodes live for the whole lifetime of the engine, so the sink stays
+    /// available to the system between Stop and Start.
+    pub fn new() -> AppResult<Self> {
+        let nodes = VirtualNodes::create()?;
+        let host = pipewire_host()?;
+        Ok(Self {
+            nodes,
+            _host: host,
+            input_stream: None,
+            output_stream: None,
+            shared: Arc::new(SharedState::new()),
+            shutting_down: Arc::new(AtomicBool::new(true)),
+            state: StateMachine::new(),
+            output_id: String::new(),
+            output_description: String::new(),
+            latency_samples: 0,
+        })
+    }
+
+    /// Validates the profile and output, then starts capture/playback on the existing virtual nodes.
+    pub fn start(&mut self, config: &AppConfig, profile: &profile::Profile) -> AppResult<()> {
         config.validate_for_run()?;
         if profile.sample_rate_hz != SAMPLE_RATE_HZ {
             return Err(AppError::new(format!(
@@ -188,10 +211,8 @@ impl Engine {
             )));
         }
 
-        let nodes = VirtualNodes::create()?;
-        let registry_nodes = nodes.collect_nodes()?;
-        let host = pipewire_host()?;
-        let entries = enumerate_devices(&host, &registry_nodes)?;
+        let registry_nodes = self.nodes.collect_nodes()?;
+        let entries = enumerate_devices(&self._host, &registry_nodes)?;
 
         let source_entry = entries
             .iter()
@@ -312,23 +333,17 @@ impl Engine {
             )));
         }
 
-        let mut state = StateMachine::new();
-        state
+        self.state
             .apply(StateEvent::Start)
             .map_err(|error| AppError::new(error.to_string()))?;
-
-        Ok(Self {
-            nodes,
-            _host: host,
-            input_stream: Some(input_stream),
-            output_stream: Some(output_stream),
-            shared,
-            shutting_down,
-            state,
-            output_id: output_entry.id.clone(),
-            output_description: output_entry.description.clone(),
-            latency_samples,
-        })
+        self.input_stream = Some(input_stream);
+        self.output_stream = Some(output_stream);
+        self.shared = shared;
+        self.shutting_down = shutting_down;
+        self.output_id = output_entry.id.clone();
+        self.output_description = output_entry.description.clone();
+        self.latency_samples = latency_samples;
+        Ok(())
     }
 
     /// Current application state.
@@ -364,6 +379,16 @@ impl Engine {
     /// Processes PipeWire events for at most `timeout`.
     pub fn pump(&self, timeout: Duration) {
         self.nodes.pump(timeout);
+    }
+
+    /// Lists selectable physical outputs as (device id, description).
+    pub fn available_outputs(&self) -> AppResult<Vec<(String, String)>> {
+        let registry_nodes = self.nodes.collect_nodes()?;
+        let entries = enumerate_devices(&self._host, &registry_nodes)?;
+        Ok(physical_outputs(&entries)
+            .into_iter()
+            .map(|entry| (entry.id.clone(), entry.description.clone()))
+            .collect())
     }
 
     /// Checks that the selected physical output is still present in the PipeWire registry.
@@ -407,6 +432,22 @@ impl Engine {
         self.stop_streams();
         if matches!(self.state.state(), AppState::Running) {
             let _ = self.state.apply(StateEvent::OutputLost(reason.to_string()));
+        }
+    }
+
+    /// Moves the state machine from error back to idle after the user changed a selection.
+    pub fn clear_error(&mut self) {
+        if matches!(self.state.state(), AppState::Error(_)) {
+            let _ = self.state.apply(StateEvent::OutputSelected);
+        }
+    }
+
+    /// Records a failed start attempt while keeping the virtual nodes alive.
+    pub fn record_start_failure(&mut self, reason: &str) {
+        if matches!(self.state.state(), AppState::Idle) {
+            let _ = self
+                .state
+                .apply(StateEvent::StartFailed(reason.to_string()));
         }
     }
 }

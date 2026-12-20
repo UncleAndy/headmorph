@@ -72,19 +72,29 @@ nix develop --command cargo run -p profile-gen -- apply \
 
 The output is a 32-bit float WAV with the preamp applied.
 
-## Application (stage 4)
+## Application (stages 4-5)
 
-`truephone-app` reads `~/.config/truephone/config.toml` (`profile` = path to a profile TOML, `output` = exact cpal PipeWire device id). Use `--config <path>` to override the config path.
+`truephone-app` reads `~/.config/truephone/config.toml` (`source_model`, `target_model`, `output`, optional `measurements_dir`). Use `--config <path>` to override the config path. An old stage-4 `profile = "..."` config is migrated on load to the source/target model names from that profile.
+
+Headphone models come from CSV files in the measurement library (`~/.local/share/truephone/measurements/` by default; change it with `set-measurements-dir` or `measurements_dir`). Adding a model means dropping a `Name.csv` (`frequency,raw`) file there. A pair profile is synthesized on demand and cached under `~/.cache/truephone/profiles/` with a content hash of both CSVs.
 
 ```sh
+mkdir -p ~/.local/share/truephone/measurements
+cp tmp/headphone-measurements/autoeq-oratory1990/*.csv ~/.local/share/truephone/measurements/
+
+nix develop --command cargo run -p truephone-app -- models
+nix develop --command cargo run -p truephone-app -- set-source "Denon AH-D7200"
+nix develop --command cargo run -p truephone-app -- set-target "Beyerdynamic DT 770 Pro"
 nix develop --command cargo run -p truephone-app -- outputs
-nix develop --command cargo run -p truephone-app -- set-profile tmp/profiles/denon-ah-d7200-to-dt770-pro.toml
 nix develop --command cargo run -p truephone-app -- set-output "Steinberg UR22C"
 nix develop --command cargo run -p truephone-app -- show-config
-nix develop --command cargo run -p truephone-app -- run
+nix develop --command cargo run -p truephone-app -- run     # headless
+nix develop --command cargo run -p truephone-app -- tray    # tray GUI
 ```
 
-`run` creates the virtual loopback pair (`truephone-sink` / `truephone-source`), sets the selected physical output volume to 100% via `wpctl set-volume <node-id> 1.0`, captures from the virtual source, applies the profile through a 256-sample-latency streaming FIR, and plays to the selected physical output at 48 kHz stereo F32. Select `TruePhone Virtual Sink` as the system output to route system audio through the app. If the selected output disappears, playback stops with a warning and exit code 1; there is no automatic output switch — run `set-output` for the new output and `run` again.
+`run` creates the virtual loopback pair (`truephone-sink` / `truephone-source`), sets the selected physical output volume to 100% via `wpctl set-volume <node-id> 1.0`, captures from the virtual source, applies the selected pair's profile through a 256-sample-latency streaming FIR, and plays to the selected physical output at 48 kHz stereo F32. Select `TruePhone Virtual Sink` as the system output to route system audio through the app. If the selected output disappears, playback stops with a warning and exit code 1; there is no automatic output switch.
+
+`tray` runs the tray icon (`tray-icon` with the `ksni` backend; no GTK): status line, `Запустить/Остановить`, `Выход` (physical outputs, own sink excluded), `Наушники` and `Целевой звук` (models from the measurement library), `Выход из приложения`. Icon colours: grey idle, green running, red error; errors also trigger a desktop notification (`notify-rust`). Choices are saved to the config on change. Virtual nodes live for the whole tray process, so the sink stays available between Stop and Start.
 
 ## PipeWire spike (stage 3)
 

@@ -18,6 +18,7 @@ use profile::FIR_TAPS_OPTIONS;
 
 use crate::config::AppConfig;
 use crate::error::{AppError, AppResult};
+use crate::i18n::{Language, fill, tr};
 use crate::state::AppState;
 
 /// Events sent from GTK callbacks to the tray main loop.
@@ -33,6 +34,8 @@ pub enum SettingsEvent {
     TargetSelected(String),
     /// The user picked another FIR length (2048, 4096 or 8192 taps).
     TapsChanged(usize),
+    /// The user picked another interface language.
+    LanguageChanged(Language),
 }
 
 fn install_style() {
@@ -66,7 +69,7 @@ fn install_style() {
 }
 
 /// A fieldset-like block: the title interrupts the top border line.
-fn legend_block(title: &str, child: &impl IsA<gtk::Widget>) -> Overlay {
+fn legend_block(title: &str, child: &impl IsA<gtk::Widget>) -> (Overlay, Label) {
     let body = GtkBox::new(Orientation::Vertical, 0);
     body.add_css_class("legend-body");
     body.set_margin_top(9);
@@ -97,7 +100,7 @@ fn legend_block(title: &str, child: &impl IsA<gtk::Widget>) -> Overlay {
     let overlay = Overlay::new();
     overlay.set_child(Some(&body));
     overlay.add_overlay(&header);
-    overlay
+    (overlay, title_label)
 }
 
 #[derive(Clone, Copy)]
@@ -122,12 +125,13 @@ fn selected_position(items: &[String], current: &str) -> Option<usize> {
     items.iter().position(|name| name == current)
 }
 
-fn taps_labels() -> Vec<String> {
+fn taps_labels(language: Language) -> Vec<String> {
+    let text = tr(language);
     FIR_TAPS_OPTIONS
         .iter()
         .map(|&taps| {
             if taps == profile::FIR_TAPS {
-                format!("{taps} (по умолчанию)")
+                format!("{taps}{}", text.taps_default_suffix)
             } else {
                 taps.to_string()
             }
@@ -137,6 +141,13 @@ fn taps_labels() -> Vec<String> {
 
 fn taps_index(taps: usize) -> Option<usize> {
     FIR_TAPS_OPTIONS.iter().position(|&option| option == taps)
+}
+
+fn language_names() -> Vec<String> {
+    Language::ALL
+        .iter()
+        .map(|language| language.native_name().to_string())
+        .collect()
 }
 
 fn set_dropdown_strings(dropdown: &DropDown, items: &[String], selected: Option<usize>) {
@@ -164,13 +175,21 @@ struct ModelPicker {
     search: SearchEntry,
     list: ListBox,
     scroll: ScrolledWindow,
+    toggle: Button,
+    language: Rc<Cell<Language>>,
     all: Rc<RefCell<Vec<String>>>,
     filtered: Rc<RefCell<Vec<String>>>,
     current: Rc<RefCell<String>>,
 }
 
 impl ModelPicker {
-    fn new(placeholder: &str, sender: Sender<SettingsEvent>, kind: ModelKind) -> Self {
+    fn new(
+        placeholder: &str,
+        sender: Sender<SettingsEvent>,
+        kind: ModelKind,
+        language: Language,
+    ) -> Self {
+        let text = tr(language);
         let search = SearchEntry::new();
         search.set_placeholder_text(Some(placeholder));
         let list = ListBox::new();
@@ -182,7 +201,7 @@ impl ModelPicker {
             .child(&list)
             .build();
         scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-        let current_label = Label::new(Some("Сейчас: не выбрана"));
+        let current_label = Label::new(Some(text.current_none));
         current_label.set_xalign(0.0);
         current_label.set_hexpand(true);
 
@@ -192,7 +211,7 @@ impl ModelPicker {
         content.set_visible(false);
 
         let toggle = Button::with_label("…");
-        toggle.set_tooltip_text(Some("Показать или скрыть список моделей"));
+        toggle.set_tooltip_text(Some(text.picker_toggle_tooltip));
         toggle.set_valign(gtk::Align::Center);
         let header = GtkBox::new(Orientation::Horizontal, 6);
         header.append(&current_label);
@@ -212,6 +231,8 @@ impl ModelPicker {
             search,
             list,
             scroll,
+            toggle: toggle.clone(),
+            language: Rc::new(Cell::new(language)),
             all: Rc::new(RefCell::new(Vec::new())),
             filtered: Rc::new(RefCell::new(Vec::new())),
             current: Rc::new(RefCell::new(String::new())),
@@ -278,10 +299,11 @@ impl ModelPicker {
             self.list.remove(&child);
         }
         let current = self.current.borrow().clone();
+        let text = tr(self.language.get());
         self.current_label.set_text(&if current.is_empty() {
-            "Сейчас: не выбрана".to_string()
+            text.current_none.to_string()
         } else {
-            format!("Сейчас: {current}")
+            fill(text.current_prefix, &[("model", current.as_str())])
         });
         for name in self.filtered.borrow().iter() {
             let text = if *name == current {
@@ -297,6 +319,18 @@ impl ModelPicker {
             row.set_child(Some(&label));
             self.list.append(&row);
         }
+    }
+
+    fn set_language(&self, placeholder: &str, language: Language) {
+        if self.language.get() == language {
+            return;
+        }
+        self.language.set(language);
+        let text = tr(language);
+        self.search.set_placeholder_text(Some(placeholder));
+        self.toggle
+            .set_tooltip_text(Some(text.picker_toggle_tooltip));
+        self.rebuild();
     }
 
     fn set_models(&self, names: &[String], current: &str) {
@@ -415,27 +449,38 @@ impl OutputPicker {
 pub struct SettingsWindow {
     window: Window,
     status: Label,
+    language: Rc<Cell<Language>>,
+    language_label: Label,
+    language_dropdown: DropDown,
+    language_updating: Rc<Cell<bool>>,
+    output_label: Label,
+    volume_label: Label,
+    taps_label: Label,
+    taps_hint: Label,
     outputs: OutputPicker,
     volume_scale: Scale,
-    volume_label: Label,
+    volume_value: Label,
     volume_updating: Rc<Cell<bool>>,
     volume_last: Rc<Cell<u32>>,
     taps_dropdown: DropDown,
     taps_updating: Rc<Cell<bool>>,
     source: ModelPicker,
+    source_title: Label,
     target: ModelPicker,
+    target_title: Label,
 }
 
 impl SettingsWindow {
     /// Builds the settings window; GTK is initialized lazily on first use.
-    pub fn new(sender: Sender<SettingsEvent>) -> AppResult<Self> {
+    pub fn new(sender: Sender<SettingsEvent>, language: Language) -> AppResult<Self> {
+        let text = tr(language);
         if !gtk::is_initialized() {
             gtk::init()
                 .map_err(|error| AppError::new(format!("failed to initialize GTK: {error}")))?;
         }
         install_style();
         let window = Window::builder()
-            .title("HeadMorph — настройки")
+            .title(text.window_title)
             .default_width(560)
             .default_height(520)
             .build();
@@ -456,13 +501,38 @@ impl SettingsWindow {
         root.append(&status);
         root.append(&Separator::new(Orientation::Horizontal));
 
-        let output_label = Label::new(Some("Выход"));
+        let language_label = Label::new(Some(text.language_label));
+        language_label.set_xalign(0.0);
+        root.append(&language_label);
+        let language_dropdown = make_dropdown();
+        language_dropdown.set_hexpand(true);
+        let language_options = language_names();
+        set_dropdown_strings(
+            &language_dropdown,
+            &language_options,
+            Some(language.index()),
+        );
+        root.append(&language_dropdown);
+
+        let language_updating = Rc::new(Cell::new(false));
+        let language_sender = sender.clone();
+        let language_updating_cb = language_updating.clone();
+        language_dropdown.connect_selected_notify(move |dropdown| {
+            if language_updating_cb.get() {
+                return;
+            }
+            if let Some(&selected) = Language::ALL.get(dropdown.selected() as usize) {
+                let _ = language_sender.send(SettingsEvent::LanguageChanged(selected));
+            }
+        });
+
+        let output_label = Label::new(Some(text.output_label));
         output_label.set_xalign(0.0);
         let outputs = OutputPicker::new(sender.clone());
         root.append(&output_label);
         root.append(&outputs.dropdown);
 
-        let volume_label = Label::new(Some("Громкость выхода"));
+        let volume_label = Label::new(Some(text.volume_label));
         volume_label.set_xalign(0.0);
         root.append(&volume_label);
         let volume_row = GtkBox::new(Orientation::Horizontal, 10);
@@ -476,17 +546,15 @@ impl SettingsWindow {
         volume_row.append(&volume_value);
         root.append(&volume_row);
 
-        let taps_label = Label::new(Some("Длина FIR (отсчётов)"));
+        let taps_label = Label::new(Some(text.taps_label));
         taps_label.set_xalign(0.0);
         root.append(&taps_label);
         let taps_dropdown = make_dropdown();
         taps_dropdown.set_hexpand(true);
-        let taps_options = taps_labels();
+        let taps_options = taps_labels(language);
         set_dropdown_strings(&taps_dropdown, &taps_options, Some(0));
         root.append(&taps_dropdown);
-        let taps_hint = Label::new(Some(
-            "2048 — по умолчанию; 4096/8192 точнее на НЧ, но дороже для CPU. Задержка фильтра не меняется.",
-        ));
+        let taps_hint = Label::new(Some(text.taps_hint));
         taps_hint.set_xalign(0.0);
         taps_hint.add_css_class("dim-label");
         taps_hint.set_wrap(true);
@@ -507,18 +575,19 @@ impl SettingsWindow {
 
         root.append(&Separator::new(Orientation::Horizontal));
 
-        let source = ModelPicker::new("Поиск модели наушников…", sender.clone(), ModelKind::Source);
-        root.append(&legend_block(
-            "Наушники (модель, которая у вас)",
-            &source.widget(),
-        ));
+        let source = ModelPicker::new(
+            text.source_placeholder,
+            sender.clone(),
+            ModelKind::Source,
+            language,
+        );
+        let (source_block, source_title) = legend_block(text.source_section, &source.widget());
+        root.append(&source_block);
 
         let volume_sender = sender.clone();
-        let target = ModelPicker::new("Поиск целевой модели…", sender, ModelKind::Target);
-        root.append(&legend_block(
-            "Целевой звук (к чему приводим)",
-            &target.widget(),
-        ));
+        let target = ModelPicker::new(text.target_placeholder, sender, ModelKind::Target, language);
+        let (target_block, target_title) = legend_block(text.target_section, &target.widget());
+        root.append(&target_block);
 
         let scroller = ScrolledWindow::new();
         scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
@@ -547,16 +616,54 @@ impl SettingsWindow {
         Ok(Self {
             window,
             status,
+            language: Rc::new(Cell::new(language)),
+            language_label,
+            language_dropdown,
+            language_updating,
+            output_label,
+            volume_label,
+            taps_label,
+            taps_hint,
             outputs,
             volume_scale,
-            volume_label: volume_value,
+            volume_value,
             volume_updating,
             volume_last,
             taps_dropdown,
             taps_updating,
             source,
+            source_title,
             target,
+            target_title,
         })
+    }
+
+    fn apply_language(&self, language: Language, taps: usize) {
+        if self.language.get() == language {
+            return;
+        }
+        let text = tr(language);
+        self.language.set(language);
+        self.window.set_title(Some(text.window_title));
+        self.language_label.set_text(text.language_label);
+        self.language_updating.set(true);
+        self.language_dropdown.set_selected(language.index() as u32);
+        self.language_updating.set(false);
+        self.output_label.set_text(text.output_label);
+        self.volume_label.set_text(text.volume_label);
+        self.taps_label.set_text(text.taps_label);
+        self.taps_hint.set_text(text.taps_hint);
+        self.source_title.set_text(text.source_section);
+        self.target_title.set_text(text.target_section);
+        self.taps_updating.set(true);
+        set_dropdown_strings(
+            &self.taps_dropdown,
+            &taps_labels(language),
+            taps_index(taps),
+        );
+        self.taps_updating.set(false);
+        self.source.set_language(text.source_placeholder, language);
+        self.target.set_language(text.target_placeholder, language);
     }
 
     /// Shows and focuses the window, revealing the currently selected models.
@@ -576,10 +683,14 @@ impl SettingsWindow {
         config: &AppConfig,
         models: &[String],
     ) {
+        if self.language.get() != config.language {
+            self.apply_language(config.language, config.fir_taps);
+        }
+        let text = tr(config.language);
         let status = match state {
-            AppState::Idle => "Коррекция остановлена (звук без обработки)".to_string(),
-            AppState::Running => "Коррекция работает".to_string(),
-            AppState::Error(message) => format!("Ошибка: {message}"),
+            AppState::Idle => text.settings_status_idle.to_string(),
+            AppState::Running => text.settings_status_running.to_string(),
+            AppState::Error(message) => fill(text.settings_status_error, &[("message", message)]),
         };
         self.status.set_text(&status);
         self.outputs.set_outputs(outputs, &config.output);
@@ -596,7 +707,7 @@ impl SettingsWindow {
         let percent = (volume.clamp(0.0, 1.0) * 100.0).round();
         self.volume_updating.set(true);
         self.volume_scale.set_value(f64::from(percent));
-        self.volume_label.set_text(&format!("{percent:.0}%"));
+        self.volume_value.set_text(&format!("{percent:.0}%"));
         self.volume_last.set(percent as u32);
         self.volume_updating.set(false);
     }
@@ -614,11 +725,31 @@ mod tests {
 
     #[test]
     fn fir_taps_options_map_to_dropdown_indices() {
-        assert_eq!(taps_labels(), vec!["2048 (по умолчанию)", "4096", "8192"]);
+        assert_eq!(
+            taps_labels(Language::Russian),
+            vec!["2048 (по умолчанию)", "4096", "8192"]
+        );
+        assert_eq!(
+            taps_labels(Language::English),
+            vec!["2048 (default)", "4096", "8192"]
+        );
         assert_eq!(taps_index(2_048), Some(0));
         assert_eq!(taps_index(4_096), Some(1));
         assert_eq!(taps_index(8_192), Some(2));
         assert_eq!(taps_index(1_024), None);
+    }
+
+    #[test]
+    fn language_options_match_language_list() {
+        let names = language_names();
+        assert_eq!(names.len(), Language::ALL.len());
+        assert_eq!(names[Language::English.index()], "English");
+        assert_eq!(names[Language::Russian.index()], "Русский");
+        assert_eq!(names[Language::German.index()], "Deutsch");
+        assert_eq!(names[Language::French.index()], "Français");
+        assert_eq!(names[Language::Spanish.index()], "Español");
+        assert_eq!(names[Language::SerbianLatin.index()], "Srpski (latinica)");
+        assert_eq!(names[Language::Italian.index()], "Italiano");
     }
 
     #[test]

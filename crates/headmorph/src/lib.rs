@@ -8,6 +8,7 @@ pub mod config;
 pub mod devices;
 pub mod engine;
 pub mod error;
+pub mod i18n;
 pub mod models;
 pub mod processor;
 pub mod ring;

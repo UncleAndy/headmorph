@@ -12,6 +12,7 @@ use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 use crate::config::AppConfig;
 use crate::engine::Engine;
 use crate::error::{AppError, AppResult};
+use crate::i18n::{Language, fill, tr};
 use crate::models::{model_names, resolve_profile};
 use crate::settings_window::{SettingsEvent, SettingsWindow};
 use crate::state::AppState;
@@ -23,29 +24,42 @@ const MENU_ID_QUIT: &str = "quit";
 struct TrayMenu {
     status: MenuItem,
     start_stop: MenuItem,
+    settings: MenuItem,
+    quit: MenuItem,
     status_text: String,
     start_label: String,
+    settings_label: String,
+    quit_label: String,
 }
 
 impl TrayMenu {
-    fn update_state(&mut self, state: &AppState) {
+    fn update(&mut self, state: &AppState, language: Language) {
+        let text = tr(language);
         let status = match state {
-            AppState::Idle => "Состояние: коррекция остановлена (звук без обработки)".to_string(),
-            AppState::Running => "Состояние: коррекция работает".to_string(),
-            AppState::Error(message) => format!("Ошибка: {message}"),
+            AppState::Idle => text.tray_status_idle.to_string(),
+            AppState::Running => text.tray_status_running.to_string(),
+            AppState::Error(message) => fill(text.tray_status_error, &[("message", message)]),
         };
         if status != self.status_text {
             self.status.set_text(&status);
             self.status_text = status;
         }
         let start_label = if matches!(state, AppState::Running) {
-            "Остановить"
+            text.stop
         } else {
-            "Запустить"
+            text.start
         };
         if start_label != self.start_label {
             self.start_stop.set_text(start_label);
             self.start_label = start_label.to_string();
+        }
+        if text.settings_menu != self.settings_label {
+            self.settings.set_text(text.settings_menu);
+            self.settings_label = text.settings_menu.to_string();
+        }
+        if text.quit != self.quit_label {
+            self.quit.set_text(text.quit);
+            self.quit_label = text.quit.to_string();
         }
     }
 }
@@ -71,10 +85,10 @@ struct TrayApp {
 pub fn run_tray(config_path: PathBuf) -> AppResult<()> {
     let config = AppConfig::load_or_default(&config_path)?;
     let engine = Engine::new(&config)?;
-    let (menu, tray_menu) = build_menu(&engine)?;
-    let last_state_key = format!("{:?}", engine.state());
+    let (menu, tray_menu) = build_menu(&engine, config.language)?;
+    let last_state_key = format!("{:?}:{:?}", engine.state(), config.language);
     let tray = TrayIconBuilder::new()
-        .with_tooltip(tooltip_for(engine.state()))
+        .with_tooltip(tooltip_for(engine.state(), config.language))
         .with_icon(state_icon(engine.state()))
         .with_menu(Box::new(menu))
         .build()
@@ -162,14 +176,14 @@ pub fn run_tray(config_path: PathBuf) -> AppResult<()> {
 
 impl TrayApp {
     fn refresh(&mut self) -> AppResult<()> {
-        self.menu.update_state(self.engine.state());
-        let state_key = format!("{:?}", self.engine.state());
+        self.menu.update(self.engine.state(), self.config.language);
+        let state_key = format!("{:?}:{:?}", self.engine.state(), self.config.language);
         if state_key != self.last_state_key {
             self.tray
                 .set_icon(Some(state_icon(self.engine.state())))
                 .map_err(|error| AppError::new(format!("failed to set tray icon: {error}")))?;
             self.tray
-                .set_tooltip(Some(tooltip_for(self.engine.state())))
+                .set_tooltip(Some(tooltip_for(self.engine.state(), self.config.language)))
                 .map_err(|error| AppError::new(format!("failed to set tray tooltip: {error}")))?;
             self.last_state_key = state_key;
         }
@@ -192,7 +206,10 @@ impl TrayApp {
 
     fn open_settings(&mut self) -> AppResult<()> {
         if self.settings.is_none() {
-            self.settings = Some(SettingsWindow::new(self.settings_tx.clone())?);
+            self.settings = Some(SettingsWindow::new(
+                self.settings_tx.clone(),
+                self.config.language,
+            )?);
         }
         self.sync_settings()?;
         if let Some(settings) = &self.settings {
@@ -211,7 +228,11 @@ impl TrayApp {
         }
         if id == MENU_ID_SETTINGS {
             if let Err(error) = self.open_settings() {
-                notify_error(&format!("Не удалось открыть настройки: {error}"));
+                let text = tr(self.config.language);
+                notify_error(&fill(
+                    text.notify_open_settings,
+                    &[("error", &error.to_string())],
+                ));
             }
             return Ok(false);
         }
@@ -258,6 +279,19 @@ impl TrayApp {
                     self.config_changed()?;
                 }
             }
+            SettingsEvent::LanguageChanged(language) => {
+                if self.config.language != language {
+                    self.config.language = language;
+                    if let Err(error) = self.config.save(&self.config_path) {
+                        let text = tr(language);
+                        notify_error(&fill(
+                            text.notify_save_settings,
+                            &[("error", &error.to_string())],
+                        ));
+                    }
+                    self.refresh()?;
+                }
+            }
         }
         Ok(())
     }
@@ -269,9 +303,8 @@ impl TrayApp {
             self.config.source_model.as_str()
         };
         if other == model {
-            notify_error(&format!(
-                "Нельзя установить одну и ту же модель в оба поля: '{model}'"
-            ));
+            let text = tr(self.config.language);
+            notify_error(&fill(text.notify_same_model, &[("model", model.as_str())]));
             return Ok(());
         }
         let same = if source {
@@ -283,7 +316,11 @@ impl TrayApp {
             return Ok(());
         }
         if let Err(error) = crate::catalog::ensure_downloaded(&self.config, &model) {
-            notify_error(&format!("Не удалось загрузить модель '{model}': {error}"));
+            let text = tr(self.config.language);
+            notify_error(&fill(
+                text.notify_load_model,
+                &[("model", model.as_str()), ("error", &error.to_string())],
+            ));
             self.sync_settings()?;
             return Ok(());
         }
@@ -303,16 +340,19 @@ impl TrayApp {
         }
         self.engine.clear_error();
         if let Err(error) = self.config.save(&self.config_path) {
-            notify_error(&format!("Не удалось сохранить настройки: {error}"));
+            let text = tr(self.config.language);
+            notify_error(&fill(
+                text.notify_save_settings,
+                &[("error", &error.to_string())],
+            ));
         }
         if was_running {
             self.start_playback()?;
         } else if let Err(error) = self.engine.start_passthrough(&self.config) {
             let reason = error.to_string();
             self.engine.record_start_failure(&reason);
-            notify_error(&format!(
-                "Не удалось запустить звук без коррекции: {reason}"
-            ));
+            let text = tr(self.config.language);
+            notify_error(&fill(text.notify_start_bypass, &[("reason", &reason)]));
         }
         self.refresh()
     }
@@ -341,7 +381,8 @@ impl TrayApp {
             Err(error) => {
                 let reason = error.to_string();
                 self.engine.record_start_failure(&reason);
-                notify_error(&format!("Не удалось запустить: {reason}"));
+                let text = tr(self.config.language);
+                notify_error(&fill(text.notify_start, &[("reason", &reason)]));
                 self.refresh()?;
             }
         }
@@ -381,25 +422,26 @@ impl TrayApp {
         } else if let Err(error) = self.engine.start_passthrough(&self.config) {
             let reason = error.to_string();
             self.engine.record_start_failure(&reason);
-            notify_error(&format!("Не удалось возобновить звук: {reason}"));
+            let text = tr(self.config.language);
+            notify_error(&fill(text.notify_resume, &[("reason", &reason)]));
             self.refresh()?;
         }
         if matches!(self.engine.state(), AppState::Error(_)) {
             self.pending_resume = Some(was_running);
         } else {
             println!("HeadMorph: physical output reconnected; playback resumed");
-            notify_info("Физический выход снова доступен — звук восстановлен.");
+            notify_info(tr(self.config.language).output_reconnected);
             self.refresh()?;
         }
         Ok(())
     }
 }
 
-fn build_menu(engine: &Engine) -> AppResult<(Menu, TrayMenu)> {
+fn build_menu(engine: &Engine, language: Language) -> AppResult<(Menu, TrayMenu)> {
     let menu = Menu::new();
     let status = MenuItem::with_id("status", "", false, None);
     let start_stop = MenuItem::with_id(MENU_ID_START_STOP, "", true, None);
-    let settings = MenuItem::with_id(MENU_ID_SETTINGS, "Настройки…", true, None);
+    let settings = MenuItem::with_id(MENU_ID_SETTINGS, "", true, None);
     menu.append(&status)
         .map_err(|error| AppError::new(format!("menu error: {error}")))?;
     menu.append(&PredefinedMenuItem::separator())
@@ -410,24 +452,29 @@ fn build_menu(engine: &Engine) -> AppResult<(Menu, TrayMenu)> {
         .map_err(|error| AppError::new(format!("menu error: {error}")))?;
     menu.append(&PredefinedMenuItem::separator())
         .map_err(|error| AppError::new(format!("menu error: {error}")))?;
-    let quit = MenuItem::with_id(MENU_ID_QUIT, "Выход из приложения", true, None);
+    let quit = MenuItem::with_id(MENU_ID_QUIT, "", true, None);
     menu.append(&quit)
         .map_err(|error| AppError::new(format!("menu error: {error}")))?;
     let mut tray_menu = TrayMenu {
         status,
         start_stop,
+        settings,
+        quit,
         status_text: String::new(),
         start_label: String::new(),
+        settings_label: String::new(),
+        quit_label: String::new(),
     };
-    tray_menu.update_state(engine.state());
+    tray_menu.update(engine.state(), language);
     Ok((menu, tray_menu))
 }
 
-fn tooltip_for(state: &AppState) -> String {
+fn tooltip_for(state: &AppState, language: Language) -> String {
+    let text = tr(language);
     match state {
-        AppState::Idle => "HeadMorph: коррекция остановлена (звук без обработки)".to_string(),
-        AppState::Running => "HeadMorph: коррекция работает".to_string(),
-        AppState::Error(message) => format!("HeadMorph: ошибка — {message}"),
+        AppState::Idle => text.tooltip_idle.to_string(),
+        AppState::Running => text.tooltip_running.to_string(),
+        AppState::Error(message) => fill(text.tooltip_error, &[("message", message)]),
     }
 }
 

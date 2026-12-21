@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{AppError, AppResult};
+use crate::i18n::Language;
 
 fn default_fir_taps() -> usize {
     profile::FIR_TAPS
@@ -32,6 +33,9 @@ pub struct AppConfig {
     /// FIR length for generated correction profiles: 2048, 4096 or 8192 taps.
     #[serde(default = "default_fir_taps")]
     pub fir_taps: usize,
+    /// Interface language (`en`, `ru`, `de`, `fr`, `es`, `sr_latn`, `it`).
+    #[serde(default)]
+    pub language: Language,
 }
 
 impl Default for AppConfig {
@@ -43,6 +47,7 @@ impl Default for AppConfig {
             measurements_dir: String::new(),
             profile: String::new(),
             fir_taps: default_fir_taps(),
+            language: Language::Russian,
         }
     }
 }
@@ -248,6 +253,7 @@ mod tests {
             measurements_dir: String::new(),
             profile: String::new(),
             fir_taps: 4_096,
+            language: Language::German,
         };
         let text = config.to_toml_string().expect("serialization must succeed");
         let parsed = AppConfig::from_toml_str(&text).expect("parsing must succeed");
@@ -289,6 +295,15 @@ mod tests {
     }
 
     #[test]
+    fn language_defaults_to_russian_and_roundtrips() {
+        let parsed = AppConfig::from_toml_str("output = \"out\"\n").expect("old config");
+        assert_eq!(parsed.language, Language::Russian);
+        let parsed = AppConfig::from_toml_str("language = \"sr_latn\"\n").expect("serbian");
+        assert_eq!(parsed.language, Language::SerbianLatin);
+        assert!(AppConfig::from_toml_str("language = \"xx\"\n").is_err());
+    }
+
+    #[test]
     fn validate_for_run_requires_models_and_output() {
         let empty = AppConfig::default();
         assert!(empty.validate_for_run().is_err());
@@ -299,6 +314,7 @@ mod tests {
             measurements_dir: String::new(),
             profile: String::new(),
             fir_taps: profile::FIR_TAPS,
+            language: Language::Russian,
         };
         assert!(no_output.validate_for_run().is_err());
         let complete = AppConfig {
@@ -308,6 +324,7 @@ mod tests {
             measurements_dir: String::new(),
             profile: String::new(),
             fir_taps: profile::FIR_TAPS,
+            language: Language::Russian,
         };
         assert!(complete.validate_for_run().is_ok());
     }
@@ -324,6 +341,7 @@ mod tests {
             measurements_dir: String::new(),
             profile: String::new(),
             fir_taps: profile::FIR_TAPS,
+            language: Language::Russian,
         };
         config.save(&path).expect("save must succeed");
         let loaded = AppConfig::load_or_default(&path).expect("load must succeed");
@@ -390,6 +408,7 @@ mod tests {
             measurements_dir: String::new(),
             profile: String::new(),
             fir_taps: profile::FIR_TAPS,
+            language: Language::Russian,
         };
         let error = config
             .validate_for_run()

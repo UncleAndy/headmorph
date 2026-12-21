@@ -145,6 +145,7 @@ mod tests {
             measurements_dir: String::new(),
             profile: String::new(),
             fir_taps: profile::FIR_TAPS,
+            language: crate::i18n::Language::Russian,
         }
     }
 

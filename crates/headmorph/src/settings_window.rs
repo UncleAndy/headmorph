@@ -177,6 +177,7 @@ struct ModelPicker {
     scroll: ScrolledWindow,
     toggle: Button,
     language: Rc<Cell<Language>>,
+    relayout: Rc<dyn Fn()>,
     all: Rc<RefCell<Vec<String>>>,
     filtered: Rc<RefCell<Vec<String>>>,
     current: Rc<RefCell<String>>,
@@ -188,6 +189,7 @@ impl ModelPicker {
         sender: Sender<SettingsEvent>,
         kind: ModelKind,
         language: Language,
+        relayout: Rc<dyn Fn()>,
     ) -> Self {
         let text = tr(language);
         let search = SearchEntry::new();
@@ -233,6 +235,7 @@ impl ModelPicker {
             scroll,
             toggle: toggle.clone(),
             language: Rc::new(Cell::new(language)),
+            relayout,
             all: Rc::new(RefCell::new(Vec::new())),
             filtered: Rc::new(RefCell::new(Vec::new())),
             current: Rc::new(RefCell::new(String::new())),
@@ -273,6 +276,7 @@ impl ModelPicker {
             if show {
                 toggle_picker.reveal_current();
             }
+            (toggle_picker.relayout)();
         });
         picker
     }
@@ -445,9 +449,56 @@ impl OutputPicker {
     }
 }
 
+fn content_height_for_screen(screen_height: i32) -> i32 {
+    (screen_height - 140).max(320)
+}
+
+fn max_content_height_for(window: &Window) -> i32 {
+    let screen_height = window
+        .surface()
+        .and_then(|surface| {
+            gtk::gdk::Display::default().and_then(|display| display.monitor_at_surface(&surface))
+        })
+        .map(|monitor| monitor.geometry().height())
+        .unwrap_or(900);
+    content_height_for_screen(screen_height)
+}
+
+fn fit_window(window: &Window, scroller: &ScrolledWindow) {
+    scroller.set_max_content_height(max_content_height_for(window));
+    let (default_width, _) = window.default_size();
+    let width = if default_width > 0 {
+        default_width
+    } else if window.width() > 1 {
+        window.width()
+    } else {
+        560
+    };
+    // Setting height to -1 makes GTK use the natural height of the scrolled
+    // content (including the wrapped hint and any expanded model lists),
+    // clamped by max-content-height above.
+    window.set_default_size(width, -1);
+}
+
+fn schedule_fit_window(window: &Window, scroller: &ScrolledWindow, sequence: &Rc<Cell<u64>>) {
+    let generation = sequence.get().wrapping_add(1);
+    sequence.set(generation);
+    let window = window.clone();
+    let scroller = scroller.clone();
+    let sequence = sequence.clone();
+    gtk::glib::timeout_add_local_once(Duration::from_millis(40), move || {
+        if sequence.get() != generation {
+            return;
+        }
+        fit_window(&window, &scroller);
+    });
+}
+
 /// The persistent HeadMorph settings window.
 pub struct SettingsWindow {
     window: Window,
+    scroller: ScrolledWindow,
+    schedule_fit: Rc<dyn Fn()>,
     status: Label,
     language: Rc<Cell<Language>>,
     language_label: Label,
@@ -494,6 +545,20 @@ impl SettingsWindow {
         root.set_margin_bottom(16);
         root.set_margin_start(18);
         root.set_margin_end(18);
+
+        let scroller = ScrolledWindow::new();
+        scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        scroller.set_propagate_natural_height(true);
+        scroller.set_child(Some(&root));
+        window.set_child(Some(&scroller));
+
+        let fit_sequence = Rc::new(Cell::new(0_u64));
+        let schedule_fit: Rc<dyn Fn()> = {
+            let window = window.clone();
+            let scroller = scroller.clone();
+            let fit_sequence = fit_sequence.clone();
+            Rc::new(move || schedule_fit_window(&window, &scroller, &fit_sequence))
+        };
 
         let status = Label::new(None);
         status.set_xalign(0.0);
@@ -580,19 +645,21 @@ impl SettingsWindow {
             sender.clone(),
             ModelKind::Source,
             language,
+            schedule_fit.clone(),
         );
         let (source_block, source_title) = legend_block(text.source_section, &source.widget());
         root.append(&source_block);
 
         let volume_sender = sender.clone();
-        let target = ModelPicker::new(text.target_placeholder, sender, ModelKind::Target, language);
+        let target = ModelPicker::new(
+            text.target_placeholder,
+            sender,
+            ModelKind::Target,
+            language,
+            schedule_fit.clone(),
+        );
         let (target_block, target_title) = legend_block(text.target_section, &target.widget());
         root.append(&target_block);
-
-        let scroller = ScrolledWindow::new();
-        scroller.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-        scroller.set_child(Some(&root));
-        window.set_child(Some(&scroller));
 
         let volume_updating = Rc::new(Cell::new(false));
         let volume_last = Rc::new(Cell::new(0_u32));
@@ -615,6 +682,8 @@ impl SettingsWindow {
 
         Ok(Self {
             window,
+            scroller,
+            schedule_fit,
             status,
             language: Rc::new(Cell::new(language)),
             language_label,
@@ -664,6 +733,7 @@ impl SettingsWindow {
         self.taps_updating.set(false);
         self.source.set_language(text.source_placeholder, language);
         self.target.set_language(text.target_placeholder, language);
+        (self.schedule_fit)();
     }
 
     /// Shows and focuses the window, revealing the currently selected models.
@@ -672,7 +742,9 @@ impl SettingsWindow {
         self.source.collapse();
         self.target.clear_filter_and_reveal();
         self.target.collapse();
+        fit_window(&self.window, &self.scroller);
         self.window.present();
+        (self.schedule_fit)();
     }
 
     /// Updates status, output list, model lists and current selections.
@@ -750,6 +822,13 @@ mod tests {
         assert_eq!(names[Language::Spanish.index()], "Español");
         assert_eq!(names[Language::SerbianLatin.index()], "Srpski (latinica)");
         assert_eq!(names[Language::Italian.index()], "Italiano");
+    }
+
+    #[test]
+    fn window_height_clamps_to_screen_and_keeps_a_usable_minimum() {
+        assert_eq!(content_height_for_screen(1080), 940);
+        assert_eq!(content_height_for_screen(720), 580);
+        assert_eq!(content_height_for_screen(300), 320);
     }
 
     #[test]

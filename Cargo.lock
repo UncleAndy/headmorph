@@ -461,7 +461,7 @@ checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
 name = "dsp-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "rustfft",
  "stats_alloc",
@@ -922,7 +922,7 @@ checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 
 [[package]]
 name = "headmorph"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "cpal",
  "dsp-core",
@@ -1627,7 +1627,7 @@ dependencies = [
 
 [[package]]
 name = "profile"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "dsp-core",
  "serde",
@@ -1636,7 +1636,7 @@ dependencies = [
 
 [[package]]
 name = "profile-gen"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "dsp-core",
  "hound",

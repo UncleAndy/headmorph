@@ -189,6 +189,11 @@
 - Linux-пакеты объявляют зависимости `libgtk-4-1`/`libpipewire-0.3-0`/`libasound2`/`libc6` (deb) и `gtk4`/`pipewire-libs`/`alsa-lib`/`glibc` (rpm); AppImage несёт только приложение (не системные библиотеки). Windows MSI несёт `headmorph.exe` и vcpkg `*.dll`; macOS-пакеты не подписаны разработчиком и не бандлят Homebrew GTK4.
 - Проверки на Linux-хосте: nFPM собрал deb/rpm из конфига; AppDir/appimagetool собрал AppImage; `make_wxs.py` + `wixl` (Ubuntu Docker) собрал MSI из тестового staging; сам workflow проверен `yq` (запуск на GitHub — после пуша/тега).
 
+## Версия 0.1.2 (2026-12-21)
+
+- Версия рабочего пространства поднята с `0.1.1` до `0.1.2`; тег и push — только по команде Andy.
+- В релиз 0.1.2 входят: адаптивная высота окна настроек, английский язык интерфейса по умолчанию и пакеты релиза (`.deb`/`.rpm`/`.AppImage`/`.msi`/`.app`/`.dmg`/`.pkg`). Заметки релиза — `docs/release-notes/0.1.2.md`.
+
 ## Открытые вопросы
 
 - `tray-icon` 0.28.0: feature `ksni` в крейте есть (default — `libappindicator`,

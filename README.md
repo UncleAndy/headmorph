@@ -2,7 +2,7 @@
 
 HeadMorph corrects the tonal balance of headphones. On Linux system audio goes through a virtual PipeWire sink, passes through a minimum-phase FIR correction (Denon AH-D7200 corrected towards Beyerdynamic DT 770 Pro in the MVP), and is played to an explicitly selected physical output. The same Rust workspace also builds for Windows and macOS (see Cross-platform builds below).
 
-Status: stages 0-6 of the development plan are implemented; the MVP was accepted on the target machine on 2026-12-20 (listening check on Denon AH-D7200 vs DT 770 Pro, output-loss/reconnect scenario, tray and volume controls). After acceptance, a catalog of available headphone measurements with on-demand CSV download, a unified settings window and a multilingual UI (English, Russian, German, French, Spanish, Serbian Latin, Italian) were added. Version `0.1.1` is not tagged yet; see `docs/release-notes/0.1.1.md`.
+Status: stages 0-6 of the development plan are implemented; the MVP was accepted on the target machine on 2026-12-20 (listening check on Denon AH-D7200 vs DT 770 Pro, output-loss/reconnect scenario, tray and volume controls). After acceptance, a catalog of available headphone measurements with on-demand CSV download, a unified settings window and a multilingual UI (English, Russian, German, French, Spanish, Serbian Latin, Italian) were added. Version `0.1.2` is not tagged yet; see `docs/release-notes/0.1.2.md`.
 
 ## Architecture (MVP)
 

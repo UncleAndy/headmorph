@@ -137,3 +137,7 @@ Deliverables:
 - Релизный workflow собирает Linux `.deb`/`.rpm` (nFPM) и `.AppImage` (appimagetool), Windows `.msi` (wixl из MSYS2 `msitools`, генерируемая WiX-разметка), macOS `.app`/`.dmg`/`.pkg` (Info.plist, ad-hoc codesign, hdiutil, pkgbuild) в дополнение к прежним архивам; publish объединяет все форматы в одном релизе и `SHA256SUMS`.
 - Ограничения: Linux-пакеты требуют системные GTK4/PipeWire/ALSA; AppImage не бандлит их; Windows MSI содержит vcpkg DLL; macOS-пакеты не подписаны и требуют Homebrew `gtk4`.
 
+## Версия 0.1.2
+
+Рабочее пространство переведено на `0.1.2` (2026-12-21): адаптивная вертикальная подгонка окна настроек, английский язык по умолчанию, релизные пакеты для Linux/Windows/macOS. Заметки — `docs/release-notes/0.1.2.md`; тег `v0.1.2` и push — по команде Andy.
+

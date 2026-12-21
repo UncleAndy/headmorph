@@ -16,7 +16,46 @@ use headmorph::models::{model_names, resolve_profile};
 use headmorph::state::AppState;
 use headmorph::virtual_nodes::VirtualNodes;
 
+#[cfg(target_os = "windows")]
+fn relaunch_with_bundled_runtime() -> Option<ExitCode> {
+    if env::var_os("HEADMORPH_RUNTIME_READY").is_some() {
+        return None;
+    }
+    let exe = env::current_exe().ok()?;
+    let dir = exe.parent()?.to_path_buf();
+    let share = dir.join("share");
+    if !share.is_dir() {
+        return None;
+    }
+    let schemas = share.join("glib-2.0").join("schemas");
+    let loaders = dir
+        .join("lib")
+        .join("gdk-pixbuf-2.0")
+        .join("2.10.0")
+        .join("loaders.cache");
+    let gio_modules = dir.join("lib").join("gio").join("modules");
+    let mut command = std::process::Command::new(&exe);
+    command
+        .args(env::args_os().skip(1))
+        .env("HEADMORPH_RUNTIME_READY", "1")
+        .env("GTK_DATA_PREFIX", &dir)
+        .env("XDG_DATA_DIRS", &share)
+        .env("GSETTINGS_SCHEMA_DIR", &schemas);
+    if loaders.is_file() {
+        command.env("GDK_PIXBUF_MODULE_FILE", &loaders);
+    }
+    if gio_modules.is_dir() {
+        command.env("GIO_EXTRA_MODULES", &gio_modules);
+    }
+    let status = command.status().ok()?;
+    Some(ExitCode::from(status.code().unwrap_or(1) as u8))
+}
+
 fn main() -> ExitCode {
+    #[cfg(target_os = "windows")]
+    if let Some(code) = relaunch_with_bundled_runtime() {
+        return code;
+    }
     let args: Vec<String> = env::args().skip(1).collect();
     match run_cli(&args) {
         Ok(code) => code,

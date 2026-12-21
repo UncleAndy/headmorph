@@ -80,9 +80,9 @@ Release packages are published on the
 
 | Platform | Packages | Notes |
 |---|---|---|
-| **Linux x86_64** | `.AppImage`, `.deb`, `.rpm`, `.tar.gz` | Requires PipeWire, GTK4 and ALSA; `.deb`/`.rpm` declare their dependencies. The AppImage does not bundle system libraries. |
-| **Windows x86_64** | `.msi`, `.zip` | MSI bundles the GTK4 DLLs built with vcpkg. Use an external virtual audio cable for system capture. |
-| **macOS arm64** | `.app.zip`, `.dmg`, `.pkg`, `.zip` | Requires Homebrew GTK4 (`brew install gtk4`) and an external virtual audio cable. Packages are unsigned. |
+| **Linux x86_64** | `.AppImage`, `.deb`, `.rpm`, `.tar.gz` | Self-contained: GTK4, PipeWire, ALSA and curl dependencies are bundled privately with license notices. Requires glibc 2.39+ (built on Ubuntu 24.04). |
+| **Windows x86_64** | `.msi`, `.zip` | Bundles the vcpkg GTK4 runtime DLLs, GTK data files and license notices. Use an external virtual audio cable for system capture. |
+| **macOS arm64** | `.app.zip`, `.dmg`, `.pkg`, `.zip` | `.app` bundles Homebrew GTK4 dylibs and resources with license notices; no Homebrew needed at runtime. Use an external virtual audio cable for system capture. Packages are unsigned. |
 
 > [!WARNING]
 > macOS packages are not signed or notarized yet. On first launch you may need to
@@ -234,9 +234,9 @@ The output is a 32-bit float WAV with the preamp applied.
 - The catalog currently covers oratory1990 over-ear measurements; in-ear models are
   not included yet. The DT 770 Pro impedance variant used by the measurement is not
   confirmed; the rig is oratory1990.
-- Linux `.deb`/`.rpm` packages require system GTK4/PipeWire/ALSA; the AppImage does
-  not bundle them. Windows MSI bundles the vcpkg GTK4 DLLs; GTK4 data files are not
-  bundled yet.
+- Linux packages bundle their runtime libraries privately; they target glibc 2.39+
+  (Ubuntu 24.04). Windows packages bundle the vcpkg GTK4 DLLs and data files;
+  macOS packages bundle Homebrew GTK4 dylibs and resources, but remain unsigned.
 
 ## Data sources and licensing
 

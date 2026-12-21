@@ -194,6 +194,13 @@
 - Версия рабочего пространства поднята с `0.1.1` до `0.1.2`; тег и push — только по команде Andy.
 - В релиз 0.1.2 входят: адаптивная высота окна настроек, английский язык интерфейса по умолчанию и пакеты релиза (`.deb`/`.rpm`/`.AppImage`/`.msi`/`.app`/`.dmg`/`.pkg`). Заметки релиза — `docs/release-notes/0.1.2.md`.
 
+## Самодостаточные пакеты с библиотеками (2026-12-21)
+
+- Linux: `packaging/linux/bundle_runtime.sh` собирает замыкание `ldd` (GTK4, PipeWire, ALSA и транзитивные библиотеки, плюс `curl` для загрузки CSV), исключая glibc, загрузчик, GPU/display-драйверы; библиотеки кладутся в `/usr/lib/headmorph`, rpath патчится через `patchelf` (`$ORIGIN` для библиотек, `$ORIGIN/../lib/headmorph` для бинарника), `/usr/bin/headmorph` — обёртка с `LD_LIBRARY_PATH`, `GSETTINGS_SCHEMA_DIR`, `XDG_DATA_DIRS` и `PATH` для вложенного `curl`; схемы glib копируются в `/usr/share/headmorph/schemas`; уведомления и copyright сторонних пакетов собираются через `dpkg -S` в `/usr/share/doc/headmorph/licenses/`. `.deb`/`.rpm` зависят только от `libc6`/`glibc`; `.tar.gz` и `.AppImage` используют то же дерево.
+- Windows: в `.zip`/`.msi` кроме `bin\*.dll` входят `share`, `etc`, `lib\gdk-pixbuf-2.0`, `lib\gtk-4.0`, `lib\gio` и собранные файлы лицензий; `make_wxs.py` рекурсивно обходит staging-дерево и генерирует Directory/Component для всех файлов.
+- macOS: `packaging/macos/bundle_app.sh` запускает `dylibbundler` для бинарника, копирует Homebrew GTK4 dylibs в `Contents/Frameworks`, ресурсы (`share/glib-2.0`, иконки, темы, `etc/gtk-4.0`, gdk-pixbuf), компилирует схемы, собирает лицензии из Cellar и ставит launcher `Contents/MacOS/headmorph` с `GTK_DATA_PREFIX`/`XDG_DATA_DIRS`/`GSETTINGS_SCHEMA_DIR`/`GDK_PIXBUF_MODULE_FILE`; приложение подписывается ad-hoc после сборки бандла.
+- Лицензии: GTK/glib/ALSA (LGPL), PipeWire (MIT), curl (MIT) и остальные зависимости допускают распространение при сохранении уведомлений; тексты лицензий включаются в пакеты. Проверка: `bundle_runtime.sh` протестирован в Ubuntu Docker (64 библиотеки, rpath, запуск обёртки), `make_wxs.py` + `wixl` собрали MSI с вложенными каталогами в Ubuntu Docker; macOS-скрипт проверен синтаксически (`bash -n`), реальная сборка `.app` — на macOS-раннере.
+
 ## Открытые вопросы
 
 - `tray-icon` 0.28.0: feature `ksni` в крейте есть (default — `libappindicator`,

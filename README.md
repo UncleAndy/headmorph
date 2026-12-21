@@ -111,10 +111,89 @@ For a headless session use `headmorph run`.
 
 ### Windows and macOS
 
-1. Install a virtual audio cable (VB-Cable on Windows, BlackHole on macOS).
-2. Set the cable's output as the system output and its input as the default input.
-3. Start HeadMorph (`headmorph tray` or the installed app), select the physical
-   output in **Settings…**, then start correction.
+Windows and macOS builds use an external virtual audio cable utility; there are no
+in-process virtual audio nodes on these platforms yet. See
+[Virtual audio cable setup](#virtual-audio-cable-setup-windows-and-macos) below for
+the full routing steps.
+
+## Virtual audio cable setup (Windows and macOS)
+
+Linux uses the built-in PipeWire virtual sink (`HeadMorph Virtual Sink`) and does
+not need any extra audio utility. On Windows and macOS the application captures the
+**default input device** and plays the corrected signal to the **physical output**
+selected in **Settings…**. To feed system audio into that default input, install an
+external virtual audio cable utility.
+
+The cable is not bundled with HeadMorph and has its own license and installer.
+HeadMorph does not switch the system output to the cable or restore it after exit —
+you select the cable manually before starting HeadMorph and switch back afterwards.
+
+### Windows (VB-Cable or another virtual audio cable)
+
+VB-Audio Virtual Cable is a small donationware utility that presents two endpoints:
+a playback endpoint (`CABLE Input`) and a recording endpoint (`CABLE Output`).
+
+1. Download and install VB-Cable from <https://vb-audio.com/Cable/>, then restart
+   Windows if the installer asks for it.
+2. Open **Settings → System → Sound** (or the classic **Sound** control panel):
+   - set **Output** to `CABLE Input (VB-Audio Virtual Cable)`;
+   - set **Input** to `CABLE Output (VB-Audio Virtual Cable)` and make it the default
+     recording device.
+3. Open **Sound → Control Panel → Playback → CABLE Input → Properties → Advanced**
+   and set the default format to **2 channels, 48000 Hz** (16, 24 or 32-bit).
+   Do the same for `CABLE Output` under **Recording**: HeadMorph opens both sides as
+   48 kHz stereo F32. If another application uses a different rate, choose 48000 Hz
+   here or check the cable's own format settings.
+4. Start HeadMorph (`headmorph tray` or the installed app), open the tray menu →
+   **Settings…**, and select your real headphones, DAC or speakers as the physical
+   **Output** — do **not** select `CABLE Input` or `CABLE Output` there.
+5. Choose **Headphones** and **Target sound**, then click **Start** in the tray menu.
+   System audio now goes through the virtual cable, into HeadMorph, through the FIR
+   correction, and out to the selected physical device.
+6. When you exit HeadMorph, switch the Windows default output back to your speakers
+   or headphones; Windows leaves `CABLE Input` as the default output otherwise.
+
+Use the Windows mixer or the device volume for level control. HeadMorph's output
+volume slider is Linux/PipeWire-only (`wpctl`) and is disabled on Windows; the same
+applies to volume restoration on exit.
+
+### macOS (BlackHole or another virtual audio device)
+
+BlackHole is a free virtual audio loopback driver for macOS. Use a 2-channel variant
+(for example BlackHole 2ch) and install it from <https://existential.audio/blackhole/>
+(or the matching Homebrew package), then restart the Mac or audio services if the
+installer asks.
+
+1. Open **Audio MIDI Setup** (in `/Applications/Utilities`). Select **BlackHole 2ch**
+   for both input and output and set **Format** to **48000 Hz, 2 channels** (or the
+   closest supported 48 kHz format). Verify the same format for your physical
+   headphones/DAC.
+2. Open **System Settings → Sound**:
+   - set **Output** to **BlackHole 2ch**;
+   - set **Input** to **BlackHole 2ch**.
+3. Start HeadMorph (`headmorph tray` or the installed app), open the tray menu →
+   **Settings…**, and select your real headphones, DAC or speakers as the physical
+   **Output** — do **not** select BlackHole there.
+4. Choose **Headphones** and **Target sound**, then click **Start** in the tray menu.
+   If macOS asks for microphone/audio-input permission for HeadMorph (or for the
+   terminal that launched it), grant it so the BlackHole input can be captured.
+5. When you exit HeadMorph, switch the macOS default output back to your speakers or
+   headphones; macOS leaves BlackHole 2ch selected otherwise.
+
+macOS has no HeadMorph `wpctl` volume control either: use the macOS volume controls
+for the physical output. The settings window's volume slider is Linux-only.
+
+### Notes for any external cable
+
+- The cable must expose a **playback endpoint** (used as the system output) and a
+  **capture endpoint** (selected as the default input).
+- HeadMorph opens the default input and the physical output as **48 kHz stereo
+  F32**. If playback is silent or distorted, check that the cable and the physical
+  output are configured for 48000 Hz and stereo in the OS audio settings.
+- Only the **physical output** selected in HeadMorph is under the application's
+  control. The virtual cable stays the system output until you change it manually.
+- A cable such as VB-Cable, BlackHole or Loopback is a separate third-party product;
+  its license and installation are independent of HeadMorph.
 
 ## Configuration
 
@@ -230,7 +309,9 @@ The output is a 32-bit float WAV with the preamp applied.
 - HeadMorph does not switch to another physical output automatically and does not
   start automatically at login.
 - On Windows and macOS there are no in-process virtual audio nodes and no `wpctl`
-  volume control; an external virtual audio cable is required.
+  volume control: an external virtual audio cable (VB-Cable, BlackHole or similar)
+  is required for system audio capture, and the settings-window volume slider is
+  inactive there. See [Virtual audio cable setup](#virtual-audio-cable-setup-windows-and-macos).
 - The catalog currently covers oratory1990 over-ear measurements; in-ear models are
   not included yet. The DT 770 Pro impedance variant used by the measurement is not
   confirmed; the rig is oratory1990.

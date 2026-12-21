@@ -47,7 +47,7 @@ impl Default for AppConfig {
             measurements_dir: String::new(),
             profile: String::new(),
             fir_taps: default_fir_taps(),
-            language: Language::Russian,
+            language: Language::English,
         }
     }
 }
@@ -295,8 +295,10 @@ mod tests {
     }
 
     #[test]
-    fn language_defaults_to_russian_and_roundtrips() {
+    fn language_defaults_to_english_and_roundtrips() {
         let parsed = AppConfig::from_toml_str("output = \"out\"\n").expect("old config");
+        assert_eq!(parsed.language, Language::English);
+        let parsed = AppConfig::from_toml_str("language = \"ru\"\n").expect("russian");
         assert_eq!(parsed.language, Language::Russian);
         let parsed = AppConfig::from_toml_str("language = \"sr_latn\"\n").expect("serbian");
         assert_eq!(parsed.language, Language::SerbianLatin);

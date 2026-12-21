@@ -6,9 +6,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Language {
     #[serde(rename = "en")]
+    #[default]
     English,
     #[serde(rename = "ru")]
-    #[default]
     Russian,
     #[serde(rename = "de")]
     German,
@@ -456,8 +456,8 @@ mod tests {
     }
 
     #[test]
-    fn default_language_is_russian() {
-        assert_eq!(Language::default(), Language::Russian);
-        assert_eq!(Language::Russian.code(), "ru");
+    fn default_language_is_english() {
+        assert_eq!(Language::default(), Language::English);
+        assert_eq!(Language::English.code(), "en");
     }
 }

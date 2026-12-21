@@ -16,7 +16,7 @@ Every user-facing string (tray, tooltips, settings window, pickers, hints and
 notifications) must exist in every language in `crates/headmorph/src/i18n.rs`.
 When adding or changing an interface string, update all seven locales and keep
 the placeholder tests in `crates/headmorph/src/i18n.rs` passing. The default
-language is Russian for backward compatibility.
+language is English.
 
 ## Commits
 

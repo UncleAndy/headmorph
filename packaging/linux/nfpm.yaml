@@ -1,0 +1,52 @@
+name: headmorph
+arch: amd64
+platform: linux
+version: ${VERSION}
+release: 1
+section: sound
+priority: optional
+maintainer: Andrey Velikoredchanin <andy@andyhost.world>
+description: |
+  HeadMorph — headphone tonal correction for Linux.
+  Routes system audio through a PipeWire virtual sink and applies a minimum-phase FIR correction to the selected physical output.
+vendor: HeadMorph
+homepage: https://github.com/UncleAndy/headmorph
+license: MIT
+contents:
+  - src: target/release/headmorph
+    dst: /usr/bin/headmorph
+    file_info:
+      mode: 0755
+  - src: packaging/linux/headmorph.desktop
+    dst: /usr/share/applications/headmorph.desktop
+    file_info:
+      mode: 0644
+  - src: packaging/linux/headmorph.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/headmorph.svg
+    file_info:
+      mode: 0644
+  - src: packaging/linux/headmorph.png
+    dst: /usr/share/icons/hicolor/256x256/apps/headmorph.png
+    file_info:
+      mode: 0644
+  - src: README.md
+    dst: /usr/share/doc/headmorph/README.md
+    file_info:
+      mode: 0644
+  - src: LICENSE
+    dst: /usr/share/doc/headmorph/copyright
+    file_info:
+      mode: 0644
+overrides:
+  deb:
+    depends:
+      - libgtk-4-1
+      - libpipewire-0.3-0
+      - libasound2t64 | libasound2
+      - libc6 (>= 2.39)
+  rpm:
+    depends:
+      - gtk4
+      - pipewire-libs
+      - alsa-lib
+      - glibc

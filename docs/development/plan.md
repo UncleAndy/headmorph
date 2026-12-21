@@ -132,3 +132,8 @@ Deliverables:
 
 - Высота окна «Настройки…» подгоняется под видимое содержимое: `propagate-natural-height` + `set_default_size(width, -1)`; при разворачивании/сворачивании списков моделей и смене языка размер пересчитывается (таймер 40 мс), ограничение высоты — по монитору с прокруткой при переполнении.
 
+## Пакеты релиза (deb, rpm, AppImage, msi, app, dmg, pkg)
+
+- Релизный workflow собирает Linux `.deb`/`.rpm` (nFPM) и `.AppImage` (appimagetool), Windows `.msi` (wixl из MSYS2 `msitools`, генерируемая WiX-разметка), macOS `.app`/`.dmg`/`.pkg` (Info.plist, ad-hoc codesign, hdiutil, pkgbuild) в дополнение к прежним архивам; publish объединяет все форматы в одном релизе и `SHA256SUMS`.
+- Ограничения: Linux-пакеты требуют системные GTK4/PipeWire/ALSA; AppImage не бандлит их; Windows MSI содержит vcpkg DLL; macOS-пакеты не подписаны и требуют Homebrew `gtk4`.
+

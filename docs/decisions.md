@@ -183,6 +183,12 @@
 - Окно «Настройки…» больше не держит фиксированную высоту 520: внешний `ScrolledWindow` получил `propagate-natural-height`, а окно — размер по натуральной высоте содержимого (`set_default_size(width, -1)`), с ограничением `max-content-height` по высоте монитора (минус 140 px, минимум 320 px); при превышении появляется прокрутка.
 - Пересчёт запускается при показе окна, раскрытии/сворачивании списков моделей (кнопка «…») и смене языка (подсказка/строки могут переноситься); серия запросов объединяется таймером 40 мс. Ширина окна сохраняется прежняя.
 
+## Пакеты релиза для Linux, Windows и macOS (2026-12-21)
+
+- GitHub Actions `release.yml` по тегу выпускает: Linux — существующий `.tar.gz` плюс `.deb`/`.rpm` (nFPM, `packaging/linux/nfpm.yaml`) и `.AppImage` (appimagetool 1.9.1, AppDir с `AppRun`, `.desktop`, SVG/PNG-иконкой); Windows — `.zip` плюс `.msi` (WiX-разметка генерируется `packaging/windows/make_wxs.py`, собирается `wixl` из MSYS2 UCRT64 `msitools`); macOS — бинарный `.zip` плюс `.app.zip`/`.dmg`/`.pkg` (`Info.plist.in`, ad-hoc `codesign`, `hdiutil`, `pkgbuild` с установкой в `/Applications`).
+- Linux-пакеты объявляют зависимости `libgtk-4-1`/`libpipewire-0.3-0`/`libasound2`/`libc6` (deb) и `gtk4`/`pipewire-libs`/`alsa-lib`/`glibc` (rpm); AppImage несёт только приложение (не системные библиотеки). Windows MSI несёт `headmorph.exe` и vcpkg `*.dll`; macOS-пакеты не подписаны разработчиком и не бандлят Homebrew GTK4.
+- Проверки на Linux-хосте: nFPM собрал deb/rpm из конфига; AppDir/appimagetool собрал AppImage; `make_wxs.py` + `wixl` (Ubuntu Docker) собрал MSI из тестового staging; сам workflow проверен `yq` (запуск на GitHub — после пуша/тега).
+
 ## Открытые вопросы
 
 - `tray-icon` 0.28.0: feature `ksni` в крейте есть (default — `libappindicator`,

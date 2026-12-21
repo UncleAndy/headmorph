@@ -101,10 +101,48 @@ jobs:
           tar -C dist -czf "dist/$name.tar.gz" "$name"
           ( cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256" )
           ./target/release/headmorph --version
+      - name: package deb, rpm and AppImage
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="${{ needs.version.outputs.version }}"
+          nfpm_dir="$(mktemp -d)"
+          curl -fsSL https://github.com/goreleaser/nfpm/releases/download/v2.49.2/nfpm_2.49.2_Linux_x86_64.tar.gz             | tar -xz -C "$nfpm_dir" nfpm
+          install -m 755 "$nfpm_dir/nfpm" /usr/local/bin/nfpm
+          VERSION="$version" nfpm package --config packaging/linux/nfpm.yaml --packager deb --target dist/
+          VERSION="$version" nfpm package --config packaging/linux/nfpm.yaml --packager rpm --target dist/
+
+          appdir="dist/HeadMorph-x86_64.AppDir"
+          rm -rf "$appdir"
+          mkdir -p "$appdir/usr/bin" "$appdir/usr/share/applications"             "$appdir/usr/share/icons/hicolor/256x256/apps"             "$appdir/usr/share/icons/hicolor/scalable/apps"             "$appdir/usr/share/doc/headmorph"
+          install -m 755 target/release/headmorph "$appdir/usr/bin/headmorph"
+          install -m 755 packaging/linux/AppRun "$appdir/AppRun"
+          install -m 644 packaging/linux/headmorph.desktop "$appdir/headmorph.desktop"
+          install -m 644 packaging/linux/headmorph.desktop "$appdir/usr/share/applications/headmorph.desktop"
+          install -m 644 packaging/linux/headmorph.png "$appdir/headmorph.png"
+          ln -sf headmorph.png "$appdir/.DirIcon"
+          install -m 644 packaging/linux/headmorph.png "$appdir/usr/share/icons/hicolor/256x256/apps/headmorph.png"
+          install -m 644 packaging/linux/headmorph.svg "$appdir/usr/share/icons/hicolor/scalable/apps/headmorph.svg"
+          install -m 644 README.md LICENSE "$appdir/usr/share/doc/headmorph/"
+
+          curl -fsSL -o /tmp/appimagetool.AppImage             https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          chmod +x /tmp/appimagetool.AppImage
+          appimage="dist/headmorph-${version}-x86_64.AppImage"
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 /tmp/appimagetool.AppImage --no-appstream "$appdir" "$appimage"
+
+          for file in dist/*.deb dist/*.rpm "$appimage"; do
+            sha256sum "$file" > "$file.sha256"
+          done
+          dpkg-deb -I dist/*.deb
+          APPIMAGE_EXTRACT_AND_RUN=1 "$appimage" --version
       - uses: actions/upload-artifact@v4
         with:
           name: linux
-          path: dist/*.tar.gz*
+          path: |
+            dist/*.tar.gz*
+            dist/*.deb*
+            dist/*.rpm*
+            dist/*.AppImage*
           if-no-files-found: error
 
   windows:
@@ -177,10 +215,33 @@ jobs:
           "$hash  $name.zip" | Set-Content -Encoding ascii "dist/$name.zip.sha256"
           & "dist/$name/headmorph.exe" --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: MSI tools (wixl from msitools)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          path-type: inherit
+          install: mingw-w64-ucrt-x86_64-msitools
+      - name: package msi
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = "${{ needs.version.outputs.version }}"
+          $name = "headmorph-$version-x86_64-pc-windows-msvc"
+          python packaging/windows/make_wxs.py --version $version --stage "dist/$name" --out "dist/headmorph.wxs"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "C:\msys64\ucrt64\bin\wixl.exe" --arch x64 -o "dist/$name.msi" "dist/headmorph.wxs"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $hash = (Get-FileHash "dist/$name.msi" -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name.msi" | Set-Content -Encoding ascii "dist/$name.msi.sha256"
+          & "C:\msys64\ucrt64\bin\msiinfo.exe" tables "dist/$name.msi" | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - uses: actions/upload-artifact@v4
         with:
           name: windows
-          path: dist/*.zip*
+          path: |
+            dist/*.zip*
+            dist/*.msi*
           if-no-files-found: error
 
   macos:
@@ -214,11 +275,35 @@ jobs:
           install -m 755 target/aarch64-apple-darwin/release/headmorph "dist/$name/headmorph"
           install -m 644 README.md LICENSE "dist/$name/"
           ( cd dist && zip -qr "$name.zip" "$name" && shasum -a 256 "$name.zip" > "$name.zip.sha256" )
-          "./dist/$name/headmorph" --version
+
+          app="dist/HeadMorph.app"
+          rm -rf "$app" dist/dmgroot dist/pkgroot
+          mkdir -p "$app/Contents/MacOS"
+          install -m 755 target/aarch64-apple-darwin/release/headmorph "$app/Contents/MacOS/headmorph"
+          sed "s/@VERSION@/${version}/g" packaging/macos/Info.plist.in > "$app/Contents/Info.plist"
+          codesign --force --deep --sign - "$app"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "dist/$name.app.zip"
+
+          mkdir -p dist/dmgroot
+          cp -R "$app" dist/dmgroot/
+          ln -s /Applications dist/dmgroot/Applications
+          hdiutil create -volname "HeadMorph ${version}" -srcfolder dist/dmgroot -ov -format UDZO "dist/$name.dmg"
+
+          mkdir -p dist/pkgroot
+          cp -R "$app" dist/pkgroot/
+          pkgbuild --root dist/pkgroot --identifier com.uncleandyv.headmorph --version "$version" --install-location /Applications "dist/$name.pkg"
+
+          for file in "dist/$name.app.zip" "dist/$name.dmg" "dist/$name.pkg"; do
+            shasum -a 256 "$file" > "$file.sha256"
+          done
+          "$app/Contents/MacOS/headmorph" --version
       - uses: actions/upload-artifact@v4
         with:
           name: macos
-          path: dist/*.zip*
+          path: |
+            dist/*.zip*
+            dist/*.dmg*
+            dist/*.pkg*
           if-no-files-found: error
 
   # The release itself: every artifact, one set of checksums, one page with notes.
@@ -238,7 +323,10 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release
-          find artifacts -type f \( -name '*.tar.gz' -o -name '*.zip' \) -exec cp {} release/ \;
+          find artifacts -type f \( \
+            -name '*.tar.gz' -o -name '*.zip' -o -name '*.deb' -o -name '*.rpm' \
+            -o -name '*.AppImage' -o -name '*.msi' -o -name '*.dmg' -o -name '*.pkg' \
+          \) -exec cp {} release/ \;
           ( cd release && sha256sum -b ./* > SHA256SUMS && cat SHA256SUMS )
           ls -la release
       - name: notes

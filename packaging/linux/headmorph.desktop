@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=HeadMorph
+Comment=Headphone tonal correction via PipeWire
+Exec=headmorph tray
+Icon=headmorph
+Terminal=false
+Categories=AudioVideo;Audio;
+Keywords=headphones;equalizer;eq;pipewire;audio;

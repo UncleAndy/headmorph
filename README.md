@@ -59,7 +59,7 @@ Short version:
 - Windows (Rust MSVC): install GTK4 with `vcpkg install gtk:x64-windows` and `pkg-config-lite`, set `PKG_CONFIG_PATH` to `<vcpkg>\installed\x64-windows\lib\pkgconfig`, then `cargo build --release -p headmorph`. MSYS2's old MINGW64 repo no longer ships GTK4.
 - macOS (Apple Silicon): install GTK4 and `pkg-config` with Homebrew, then `cargo build --release -p headmorph`.
 - On Windows/macOS there are no PipeWire virtual nodes: install an external virtual audio cable (VB-Cable/BlackHole), make its output the system output and its input the default input; HeadMorph captures the default input and plays to the selected physical output. `wpctl` volume control and the `pw_spike` example remain Linux-only.
-- GitHub Actions builds and publishes the three platform archives on a `v*` tag (`release.yml`, same pattern as `andy-ide`); the workflow checks the tag against `Cargo.toml` and does not run implicitly on a plain branch push.
+- GitHub Actions builds and publishes the platform packages on a `v*` tag (`release.yml`, same pattern as `andy-ide`): Linux `.tar.gz`, `.deb`, `.rpm` and `.AppImage`; Windows `.zip` and `.msi`; macOS binary `.zip`, `.app.zip`, `.dmg` and `.pkg`. The workflow checks the tag against `Cargo.toml` and does not run implicitly on a plain branch push. Linux packages require PipeWire/ALSA/GTK4 runtime libraries; the Windows `.msi` bundles the vcpkg GTK4 DLLs; the macOS packages contain the executable/app but not Homebrew GTK4 libraries, and macOS packages are unsigned.
 
 ## Offline profile generation and WAV preview
 

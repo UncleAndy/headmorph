@@ -117,5 +117,5 @@ crates/headmorph/    # бинарник: PipeWire-бэкенд + трей
 ## Кроссплатформенная сборка
 
 - Linux остаётся основным путём: PipeWire-узлы, `wpctl`, `cpal` с feature `pipewire`.
-- Windows/macOS: `cpal::default_host()` (WASAPI/CoreAudio), захват с системного входа по умолчанию, внешний виртуальный кабель (VB-Cable/BlackHole), без собственных виртуальных узлов и без `wpctl`; GTK4-трей/окно общие. Подробности и проверка — `docs/development/cross-platform-build.md`.
+- Windows/macOS: `cpal::default_host()` (WASAPI/CoreAudio), захват с системного входа по умолчанию, внешний виртуальный кабель (VB-Cable/BlackHole), без собственных виртуальных узлов и без `wpctl`; GTK4-трей/окно общие. Подробности и проверка — `docs/development/cross-platform-build.md`. Релизные пакеты собираются по тегу: Linux `.tar.gz`/`.deb`/`.rpm`/`.AppImage` (nFPM + appimagetool), Windows `.zip`/`.msi` (vcpkg + wixl), macOS `.zip`/`.app.zip`/`.dmg`/`.pkg` (Homebrew GTK4, `codesign --sign -`, `hdiutil`, `pkgbuild`).
 

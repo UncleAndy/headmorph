@@ -1,0 +1,7 @@
+#!/bin/sh
+set -eu
+HERE="${APPDIR:-$(dirname "$(readlink -f "$0")")}"
+if [ "$#" -eq 0 ]; then
+    exec "$HERE/usr/bin/headmorph" tray
+fi
+exec "$HERE/usr/bin/headmorph" "$@"

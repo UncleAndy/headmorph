@@ -1,6 +1,6 @@
 name: release
 
-# One tag, one release: pushing `v0.1.0` builds Linux, Windows and macOS binaries,
+# One tag, one release: pushing `v0.1.1` builds Linux, Windows and macOS binaries,
 # gathers them into a single GitHub release. The tag must agree with the version
 # in Cargo.toml.
 on:

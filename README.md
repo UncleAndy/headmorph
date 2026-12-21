@@ -55,17 +55,50 @@ settings window and a PipeWire virtual sink.
 
 ## How it works
 
+### Linux (PipeWire)
+
+HeadMorph creates the virtual PipeWire sink/source pair itself. Select
+**HeadMorph Virtual Sink** as the system output.
+
 ```mermaid
 flowchart LR
-    A["System audio"] --> B["Virtual sink / capture"]
-    B --> C["Minimum-phase FIR<br/>2048 / 4096 / 8192 taps"]
-    C --> D["Selected physical output"]
+    A["System audio"] --> B["HeadMorph Virtual Sink<br/>PipeWire virtual sink"]
+    B --> C["HeadMorph capture<br/>virtual source"]
+    C --> D["Minimum-phase FIR<br/>2048 / 4096 / 8192 taps"]
+    D --> E["Selected physical output"]
 ```
 
-- **Linux:** HeadMorph creates a PipeWire virtual sink/source pair. Select
-  **HeadMorph Virtual Sink** as the system output.
-- **Windows / macOS:** use an external virtual audio cable, for example VB-Cable or
-  BlackHole, as the system output and capture the default input.
+### Windows (external virtual audio cable)
+
+Windows has no in-process virtual audio node, so the system output is routed through
+an external cable such as VB-Cable or another virtual audio device.
+
+```mermaid
+flowchart LR
+    A["System audio"] --> B["CABLE Input<br/>VB-Cable playback endpoint"]
+    B -->|"virtual cable"| C["CABLE Output<br/>VB-Cable recording endpoint"]
+    C --> D["HeadMorph capture<br/>default input"]
+    D --> E["Minimum-phase FIR<br/>2048 / 4096 / 8192 taps"]
+    E --> F["Selected physical output<br/>headphones / DAC / speakers"]
+```
+
+### macOS (external virtual audio device)
+
+macOS also needs an external loopback device. BlackHole 2ch is the documented
+example: the system outputs to BlackHole, HeadMorph captures it as the default input
+and plays the corrected signal to the selected physical output.
+
+```mermaid
+flowchart LR
+    A["System audio"] --> B["BlackHole 2ch<br/>system output"]
+    B -->|"virtual loopback"| C["BlackHole 2ch<br/>default input"]
+    C --> D["HeadMorph capture<br/>default input"]
+    D --> E["Minimum-phase FIR<br/>2048 / 4096 / 8192 taps"]
+    E --> F["Selected physical output<br/>headphones / DAC / speakers"]
+```
+
+### Correction pipeline
+
 - The correction is `G(f) = target(f) − source(f)`, smoothed on a common
   log-frequency grid (1/3-octave), clamped to ±12 dB and realized as a
   minimum-phase FIR at 48 kHz. Preamp is `−(max G + 1 dB)`.
